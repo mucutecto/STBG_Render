@@ -22,10 +22,13 @@ from datetime import datetime
 
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, IntProperty,
-                       PointerProperty, StringProperty)
+                       StringProperty)
 from bpy.types import Operator, Panel, PropertyGroup, UIList
 
 from . import render_automation as ra
+from .common import (SidebarPanel, STBG_OT_open_folder, draw_wrapped, edit_list,
+                     list_buttons, mark_prefs_dirty, prefs_group, redraw, ui_action,
+                     ui_field, ui_note)
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "batch_worker.py")
 RESULT_TAG = "STBG_RESULT:"
@@ -77,9 +80,11 @@ class STBG_BatchSettings(PropertyGroup):
     index: IntProperty(default=0)
 
 
+PREFS_KEY = "batch"
+
+
 def get_batch(context=None):
-    prefs = ra.get_prefs(context)
-    return getattr(prefs, "batch", None) if prefs else None
+    return prefs_group(PREFS_KEY, context)
 
 
 def batch_running():
@@ -229,16 +234,6 @@ def _end_batch(context=None, cancelled=False):
     print("STBG_Render:", message)
 
 
-def _redraw():
-    try:
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
-                    area.tag_redraw()
-    except Exception:
-        pass
-
-
 def _tick():
     """Timer: watch the running process and start the next file."""
     try:
@@ -251,14 +246,14 @@ def _tick():
             if item:
                 line = _progress_line(_RUN["log_path"])
                 item.message = "%ds  %s" % (time.time() - _RUN["file_started"], line)
-            _redraw()
+            redraw('VIEW_3D')
             return 1.0
         _finish_current()
         if not _start_next():
             _end_batch()
-            _redraw()
+            redraw('VIEW_3D')
             return None
-        _redraw()
+        redraw('VIEW_3D')
         return 1.0
     except Exception as exc:  # A timer must never raise.
         print("STBG_Render batch timer error:", exc)
@@ -322,7 +317,7 @@ class STBG_OT_batch_add_folder(Operator):
         names = [n for n in ra.list_blend_files(folder)
                  if fnmatch.fnmatch(n.lower(), (batch.pattern or "*.blend").lower())]
         added = sum(_add_path(batch, os.path.join(folder, n)) for n in names)
-        ra.mark_prefs_dirty(context=context)
+        mark_prefs_dirty(context=context)
         self.report({'INFO'}, "%d file(s) added (%d matching)." % (added, len(names)))
         return {'FINISHED'}
 
@@ -350,7 +345,7 @@ class STBG_OT_batch_add_files(Operator):
         for f in self.files:
             if f.name.lower().endswith(".blend"):
                 added += _add_path(batch, os.path.join(self.directory, f.name))
-        ra.mark_prefs_dirty(context=context)
+        mark_prefs_dirty(context=context)
         self.report({'INFO'}, "%d file(s) added." % added)
         return {'FINISHED'}
 
@@ -372,24 +367,12 @@ class STBG_OT_batch_list_action(Operator):
 
     def execute(self, context):
         batch = get_batch(context)
-        items, i = batch.items, batch.index
-        if self.action == 'CLEAR':
-            items.clear()
-            batch.index = 0
-        elif self.action == 'RESET':
-            for item in items:
+        if self.action == 'RESET':
+            for item in batch.items:
                 item.status, item.message = 'NONE', ""
-        elif 0 <= i < len(items):
-            if self.action == 'REMOVE':
-                items.remove(i)
-                batch.index = min(i, len(items) - 1)
-            elif self.action == 'UP' and i > 0:
-                items.move(i, i - 1)
-                batch.index = i - 1
-            elif self.action == 'DOWN' and i < len(items) - 1:
-                items.move(i, i + 1)
-                batch.index = i + 1
-        ra.mark_prefs_dirty(context=context)
+        else:
+            edit_list(batch, "items", "index", self.action)
+        mark_prefs_dirty(context=context)
         return {'FINISHED'}
 
 
@@ -454,22 +437,6 @@ class STBG_OT_batch_cancel(Operator):
         return {'FINISHED'}
 
 
-class STBG_OT_open_folder(Operator):
-    """Open a folder in the file explorer"""
-    bl_idname = "stbg_render.open_folder"
-    bl_label = "Open Folder"
-    bl_options = {'INTERNAL'}
-
-    path: StringProperty()
-
-    def execute(self, context):
-        if not self.path or not os.path.isdir(self.path):
-            self.report({'ERROR'}, "The folder does not exist: %s" % self.path)
-            return {'CANCELLED'}
-        bpy.ops.wm.path_open(filepath=self.path)
-        return {'FINISHED'}
-
-
 # =============================================================================
 # UI
 # =============================================================================
@@ -484,17 +451,14 @@ class STBG_UL_batch(UIList):
                   icon=STATUS_ICONS.get(item.status, 'BLANK1'))
 
 
-class STBG_PT_batch(Panel):
+class STBG_PT_batch(SidebarPanel, Panel):
     bl_idname = "STBG_PT_batch"
     bl_label = "Batch Render"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "STBG_Render"   # replaced by the package __init__
 
     def draw(self, context):
         layout = self.layout
         prefs = ra.get_prefs(context)
-        batch = getattr(prefs, "batch", None)
+        batch = get_batch(context)
         if batch is None:
             layout.label(text="Add-on preferences are not available.", icon='ERROR')
             return
@@ -503,7 +467,7 @@ class STBG_PT_batch(Panel):
         # ---- Files ------------------------------------------------------------
         col = layout.column()
         col.enabled = not running
-        ra.ui_field(col, batch, "folder", "Folder")
+        ui_field(col, batch, "folder", "Folder")
         row = col.row(align=True)
         row.prop(batch, "pattern", text="")
         row.operator(STBG_OT_batch_add_folder.bl_idname, text="Add Folder",
@@ -514,29 +478,23 @@ class STBG_PT_batch(Panel):
         row = layout.row()
         row.template_list(STBG_UL_batch.bl_idname, "", batch, "items", batch, "index",
                           rows=5)
-        side = row.column(align=True)
-        for action, icon in (('REMOVE', 'REMOVE'), ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN')):
-            side.operator(STBG_OT_batch_list_action.bl_idname, text="",
-                          icon=icon).action = action
-        side.separator()
-        side.operator(STBG_OT_batch_list_action.bl_idname, text="",
-                      icon='TRASH').action = 'CLEAR'
-        side.operator(STBG_OT_batch_list_action.bl_idname, text="",
-                      icon='LOOP_BACK').action = 'RESET'
+        list_buttons(row, STBG_OT_batch_list_action.bl_idname,
+                     (('REMOVE', 'REMOVE'), ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), None,
+                      ('CLEAR', 'TRASH'), ('RESET', 'LOOP_BACK')))
 
         if 0 <= batch.index < len(batch.items):
             item = batch.items[batch.index]
             box = layout.box()
-            ra.draw_wrapped(box, item.filepath, width=46)
+            draw_wrapped(box, item.filepath, width=46)
             if item.message:
-                ra.draw_wrapped(box, item.message,
+                draw_wrapped(box, item.message,
                                 icon=STATUS_ICONS.get(item.status, 'NONE'), width=46)
 
         # ---- Options ----------------------------------------------------------
         col = layout.column()
         col.enabled = not running
         col.row().prop(batch, "frames", expand=True)
-        ra.ui_field(col, batch, "fallback", "Files without Render Automation model")
+        ui_field(col, batch, "fallback", "Files without Render Automation model")
 
         out_dir = ra.abs_dir(prefs.output_folder)
         box = layout.box()
@@ -546,10 +504,10 @@ class STBG_PT_batch(Panel):
             row.label(text=out_dir)
             row.operator(STBG_OT_open_folder.bl_idname, text="",
                          icon='FILE_FOLDER').path = out_dir
-            ra.ui_note(box, "Files with a model: {model}{finish}_{YYMM}%s{camera}%s"
+            ui_note(box, "Files with a model: {model}{finish}_{YYMM}%s{camera}%s"
                        % (prefs.name_prefix, prefs.name_suffix))
         else:
-            ra.ui_note(box, "No output folder set.", icon='ERROR')
+            ui_note(box, "No output folder set.", icon='ERROR')
 
         # ---- Run --------------------------------------------------------------
         if running:
@@ -557,38 +515,26 @@ class STBG_PT_batch(Panel):
             done = total - len(_RUN.get("queue", [])) - (1 if _RUN.get("proc") else 0)
             layout.progress(factor=done / total, type='BAR',
                             text="File %d of %d" % (min(done + 1, total), total))
-            ra.ui_action(layout, STBG_OT_batch_cancel.bl_idname, "Cancel Batch",
+            ui_action(layout, STBG_OT_batch_cancel.bl_idname, "Cancel Batch",
                          icon='CANCEL')
         else:
             count = sum(1 for item in batch.items if item.use)
-            ra.ui_action(layout, STBG_OT_batch_start.bl_idname,
+            ui_action(layout, STBG_OT_batch_start.bl_idname,
                          "Render %d File(s)" % count, icon='RENDER_ANIMATION',
                          enabled=count > 0, big=True)
-            ra.ui_note(layout, "Each file renders in a background Blender. "
+            ui_note(layout, "Each file renders in a background Blender. "
                                "You can keep working meanwhile.")
 
 
+# Settings group stored in the preferences (the last class is the group).
 property_classes = (STBG_BatchItem, STBG_BatchSettings)
 classes = (STBG_OT_batch_add_folder, STBG_OT_batch_add_files, STBG_OT_batch_list_action,
-           STBG_OT_batch_start, STBG_OT_batch_cancel, STBG_OT_open_folder,
-           STBG_UL_batch, STBG_PT_batch)
-
-
-def register_properties():
-    """Before Render Automation registers: its preferences hold the batch."""
-    for cls in property_classes:
-        bpy.utils.register_class(cls)
-    ra.RA_AddonPreferences.__annotations__["batch"] = PointerProperty(type=STBG_BatchSettings)
-
-
-def unregister_properties():
-    for cls in reversed(property_classes):
-        bpy.utils.unregister_class(cls)
+           STBG_OT_batch_start, STBG_OT_batch_cancel, STBG_UL_batch, STBG_PT_batch)
+_register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 
 def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
+    _register_classes()
     atexit.register(_kill_on_exit)
 
 
@@ -597,5 +543,4 @@ def unregister():
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
     atexit.unregister(_kill_on_exit)
-    for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+    _unregister_classes()

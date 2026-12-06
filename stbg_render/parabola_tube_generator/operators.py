@@ -6,7 +6,7 @@ import bpy
 from bpy.props import FloatProperty
 from bpy.types import Operator
 
-from . import compat, core, handlers
+from . import core, handlers
 
 
 def _report_result(op, result):
@@ -83,12 +83,4 @@ class PTG_OT_self_test(Operator):
 
 classes = (PTG_OT_generate, PTG_OT_apply_static, PTG_OT_set_length, PTG_OT_self_test)
 
-
-def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
-
-
-def unregister():
-    for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+register, unregister = bpy.utils.register_classes_factory(classes)

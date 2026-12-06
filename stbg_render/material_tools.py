@@ -15,6 +15,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty,
 from bpy.types import Operator, Panel, PropertyGroup, UIList
 
 from . import render_automation as ra
+from .common import SidebarPanel, active_item, edit_list, ui_action, ui_note
 
 
 # =============================================================================
@@ -157,9 +158,7 @@ class STBG_MPA_Settings(PropertyGroup):
 
 
 def active_range(settings):
-    if 0 <= settings.range_active < len(settings.ranges):
-        return settings.ranges[settings.range_active]
-    return None
+    return active_item(settings.ranges, settings.range_active)
 
 
 def find_value(frame_range, uid):
@@ -398,8 +397,7 @@ class STBG_OT_mpa_remove_material(Operator):
             for i in reversed(range(len(frame_range.values))):
                 if frame_range.values[i].material_uid == uid:
                     frame_range.values.remove(i)
-        s.materials.remove(s.material_active)
-        s.material_active = max(0, min(s.material_active, len(s.materials) - 1))
+        edit_list(s, "materials", "material_active", 'REMOVE')
         return {'FINISHED'}
 
 
@@ -457,10 +455,8 @@ class STBG_OT_mpa_remove_range(Operator):
 
     def execute(self, context):
         s = context.scene.stbg_mpa
-        if active_range(s) is None:
+        if not edit_list(s, "ranges", "range_active", 'REMOVE'):
             return {'CANCELLED'}
-        s.ranges.remove(s.range_active)
-        s.range_active = max(0, min(s.range_active, len(s.ranges) - 1))
         return {'FINISHED'}
 
 
@@ -531,16 +527,6 @@ class STBG_UL_mpa_values(UIList):
         sub.label(text=f"{item.start}–{item.end}  ·  {item.index}")
 
 
-class STBG_PanelBase:
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "STBG_Render"
-
-
-def selected(collection, index):
-    return collection[index] if 0 <= index < len(collection) else None
-
-
 def span(layout, data):
     row = layout.row(align=True)
     row.alert = data.end < data.start
@@ -548,16 +534,16 @@ def span(layout, data):
     row.prop(data, "end")
 
 
-class STBG_PT_material(STBG_PanelBase, Panel):
+class STBG_PT_material(SidebarPanel, Panel):
     bl_idname = "STBG_PT_material"
     bl_label = "Material"
 
     def draw(self, context):
-        ra.ui_note(self.layout, "Prepare the imported models: turn UVs and animate the "
+        ui_note(self.layout, "Prepare the imported models: turn UVs and animate the "
                                 "finish (Material Pass Index) per frame range.")
 
 
-class STBG_PT_uv(STBG_PanelBase, Panel):
+class STBG_PT_uv(SidebarPanel, Panel):
     bl_idname = "STBG_PT_uv"
     bl_label = "01   UV Rotation"
     bl_parent_id = "STBG_PT_material"
@@ -567,18 +553,18 @@ class STBG_PT_uv(STBG_PanelBase, Panel):
         meshes = [o for o in context.selected_objects if o.type == 'MESH']
         ready = [o for o in meshes if o.data.uv_layers.active]
         layout.label(text=f"{len(meshes)} mesh(es) selected  ·  {len(ready)} with UVs")
-        ra.ui_action(layout, STBG_OT_rotate_uvs.bl_idname, "Rotate UVs 90°", 'FILE_REFRESH',
+        ui_action(layout, STBG_OT_rotate_uvs.bl_idname, "Rotate UVs 90°", 'FILE_REFRESH',
                      enabled=bool(ready) and context.mode == 'OBJECT', big=True)
         if context.mode != 'OBJECT':
-            ra.ui_note(layout, "Switch to Object Mode to rotate.", icon='INFO')
+            ui_note(layout, "Switch to Object Mode to rotate.", icon='INFO')
         elif not meshes:
-            ra.ui_note(layout, "Select one or more mesh objects.")
+            ui_note(layout, "Select one or more mesh objects.")
         else:
-            ra.ui_note(layout, "Rotates the active UV map around its center. "
+            ui_note(layout, "Rotates the active UV map around its center. "
                                "Undo is available.")
 
 
-class STBG_PT_mpa_materials(STBG_PanelBase, Panel):
+class STBG_PT_mpa_materials(SidebarPanel, Panel):
     bl_idname = "STBG_PT_mpa_materials"
     bl_label = "02   Index Materials"
     bl_parent_id = "STBG_PT_material"
@@ -593,19 +579,19 @@ class STBG_PT_mpa_materials(STBG_PanelBase, Panel):
         row.operator(STBG_OT_mpa_add_finish.bl_idname, text="Finish Material")
         row.operator(STBG_OT_mpa_add_selected.bl_idname, text="From Selection")
         if not s.materials:
-            ra.ui_note(layout, "Add the finish material, or the materials of the "
+            ui_note(layout, "Add the finish material, or the materials of the "
                                "selected objects.")
             return
         row = layout.row()
         row.template_list("STBG_UL_mpa_materials", "", s, "materials", s, "material_active",
                           rows=3)
         row.column().operator(STBG_OT_mpa_remove_material.bl_idname, text="", icon='REMOVE')
-        current = selected(s.materials, s.material_active)
+        current = active_item(s.materials, s.material_active)
         if current:
             layout.prop(current, "base_index", text="Base Index")
 
 
-class STBG_PT_mpa_ranges(STBG_PanelBase, Panel):
+class STBG_PT_mpa_ranges(SidebarPanel, Panel):
     bl_idname = "STBG_PT_mpa_ranges"
     bl_label = "03   Frame Ranges"
     bl_parent_id = "STBG_PT_material"
@@ -614,10 +600,10 @@ class STBG_PT_mpa_ranges(STBG_PanelBase, Panel):
         layout = self.layout
         s = context.scene.stbg_mpa
         if not s.materials:
-            ra.ui_note(layout, "Add materials before creating a range.")
+            ui_note(layout, "Add materials before creating a range.")
             return
         duration = max(1, context.scene.frame_end - context.scene.frame_start + 1)
-        ra.ui_note(layout, f"A new range is {duration} frame(s) long (timeline length).")
+        ui_note(layout, f"A new range is {duration} frame(s) long (timeline length).")
         row = layout.row()
         row.template_list("STBG_UL_mpa_ranges", "", s, "ranges", s, "range_active", rows=3)
         col = row.column(align=True)
@@ -625,7 +611,7 @@ class STBG_PT_mpa_ranges(STBG_PanelBase, Panel):
         col.operator(STBG_OT_mpa_remove_range.bl_idname, text="", icon='REMOVE')
         current = active_range(s)
         if current is None:
-            ra.ui_note(layout, "Add a range to set frames and Pass Index.")
+            ui_note(layout, "Add a range to set frames and Pass Index.")
             return
         box = layout.box()
         box.prop(current, "apply_all")
@@ -636,11 +622,11 @@ class STBG_PT_mpa_ranges(STBG_PanelBase, Panel):
             if prefs:
                 hit = next((f for f in prefs.finish_map if f.index == current.index), None)
                 if hit is not None:
-                    ra.ui_note(box, f"Finish suffix: '{hit.suffix}'", icon='CHECKMARK')
+                    ui_note(box, f"Finish suffix: '{hit.suffix}'", icon='CHECKMARK')
         else:
             box.template_list("STBG_UL_mpa_values", "", current, "values", s, "value_active",
                               rows=3)
-            value = selected(current.values, s.value_active)
+            value = active_item(current.values, s.value_active)
             if value:
                 sub = box.column()
                 sub.enabled = value.enabled
@@ -651,7 +637,7 @@ class STBG_PT_mpa_ranges(STBG_PanelBase, Panel):
             row.operator(STBG_OT_mpa_fill.bl_idname, icon='COPYDOWN')
 
 
-class STBG_PT_mpa_keys(STBG_PanelBase, Panel):
+class STBG_PT_mpa_keys(SidebarPanel, Panel):
     bl_idname = "STBG_PT_mpa_keys"
     bl_label = "04   Build Animation"
     bl_parent_id = "STBG_PT_material"
@@ -662,9 +648,9 @@ class STBG_PT_mpa_keys(STBG_PanelBase, Panel):
         layout.label(text=f"{len(s.materials)} material(s)  ·  {len(s.ranges)} range(s)")
         layout.prop(s, "outside")
         layout.prop(s, "replace_existing")
-        ra.ui_action(layout, STBG_OT_mpa_generate.bl_idname, "Generate Keyframes", 'KEY_HLT',
+        ui_action(layout, STBG_OT_mpa_generate.bl_idname, "Generate Keyframes", 'KEY_HLT',
                      enabled=bool(s.materials and s.ranges), big=True)
-        ra.ui_note(layout, "Constant keys: the Pass Index jumps at each range. "
+        ui_note(layout, "Constant keys: the Pass Index jumps at each range. "
                            "Generate again after editing.")
 
 
@@ -680,14 +666,15 @@ classes = (
 )
 
 
+_register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
+
+
 def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
+    _register_classes()
     bpy.types.Scene.stbg_mpa = PointerProperty(type=STBG_MPA_Settings)
 
 
 def unregister():
     if hasattr(bpy.types.Scene, "stbg_mpa"):
         del bpy.types.Scene.stbg_mpa
-    for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+    _unregister_classes()

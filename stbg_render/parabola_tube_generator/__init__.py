@@ -1,27 +1,11 @@
-"""Parabola Tube Generator.
+"""Schlauch tab: Parabola Tube Generator.
 
-Builds a tube along an upward-opening parabola between two empties named
-S_01 and S_02, lying in their horizontal projecting plane (the vertical plane
-through both empties), with exact arc length, regular UVs and optional
-collision avoidance.
-
-Packaging: ``bl_info`` lets Blender 3.6 - 4.1 install this as a legacy add-on.
-``blender_manifest.toml`` lets Blender 4.2+ install the same zip as an
-Extension (bl_info is then ignored).
+Builds a tube along an upward-opening parabola (or a physical shower-hose
+curve) between two empties named S_01 and S_02, lying in the vertical plane
+through both empties, with exact arc length, regular UVs and optional
+collision avoidance. The maths lives in parabola_math.py / hose.py and is
+checked by selftest.py (Diagnostics > Run Self-Test).
 """
-
-bl_info = {
-    "name": "Parabola Tube Generator",
-    "author": "Parabola Tube Generator contributors",
-    "version": (1, 3, 0),
-    "blender": (3, 6, 0),
-    "location": "3D Viewport > Sidebar (N) > Parabola",
-    "description": "Shower hose (physical) or parabola tube between empties S_01 and S_02 with "
-                   "exact arc length, clean UVs and collision avoidance",
-    "category": "Add Mesh",
-    "doc_url": "",
-    "tracker_url": "",
-}
 
 # Support "Reload Scripts" (F3 > Reload Scripts) during development.
 if "bpy" in locals():

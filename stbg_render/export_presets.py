@@ -27,10 +27,12 @@ import shutil
 
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty,
-                       IntProperty, PointerProperty, StringProperty)
+                       IntProperty, StringProperty)
 from bpy.types import Operator, Panel, PropertyGroup, UIList
 
 from . import render_automation as ra
+from .common import (SidebarPanel, STBG_OT_open_folder, active_item, edit_list,
+                     mark_prefs_dirty, prefs_group, redraw, ui_action, ui_note)
 
 # Folder, format, width, height, remove suffix, find, replace.
 DEFAULT_PRESET = ("Steinberg", (
@@ -42,41 +44,37 @@ DEFAULT_PRESET = ("Steinberg", (
 EXAMPLE_FINISH = "_S"
 
 
-def _dirty(self, context):
-    ra.mark_prefs_dirty(self, context)
-
-
 # =============================================================================
 # SETTINGS
 # =============================================================================
 
 class STBG_ExportOutput(PropertyGroup):
     use: BoolProperty(name="Use", description="Write this folder", default=True,
-                      update=_dirty)
+                      update=mark_prefs_dirty)
     folder: StringProperty(name="Folder", description="Sub-folder of the output folder",
-                           default="New Folder", update=_dirty)
+                           default="New Folder", update=mark_prefs_dirty)
     file_format: EnumProperty(
         name="Format",
         items=(('PNG', "PNG", "PNG, 16 bit like the render, with alpha"),
                ('JPEG', "JPG", "JPEG, 8 bit, transparent pixels become white")),
-        default='JPEG', update=_dirty)
+        default='JPEG', update=mark_prefs_dirty)
     width: IntProperty(name="Width", description="Crop width in pixels (0 = full width)",
-                       min=0, default=0, subtype='PIXEL', update=_dirty)
+                       min=0, default=0, subtype='PIXEL', update=mark_prefs_dirty)
     height: IntProperty(name="Height", description="Crop height in pixels (0 = full height)",
-                        min=0, default=0, subtype='PIXEL', update=_dirty)
+                        min=0, default=0, subtype='PIXEL', update=mark_prefs_dirty)
     quality: IntProperty(name="Quality", description="JPEG quality", min=1, max=100,
-                         default=95, subtype='PERCENTAGE', update=_dirty)
+                         default=95, subtype='PERCENTAGE', update=mark_prefs_dirty)
     remove_suffix: StringProperty(
         name="Remove Suffix", description="Removed from the end of the name, e.g. '_o'",
-        default="", update=_dirty)
+        default="", update=mark_prefs_dirty)
     find: StringProperty(name="Replace", description="Text in the name to replace, "
-                         "e.g. '_st'", default="", update=_dirty)
+                         "e.g. '_st'", default="", update=mark_prefs_dirty)
     replace: StringProperty(name="With", description="Replacement, e.g. '_m'",
-                            default="", update=_dirty)
+                            default="", update=mark_prefs_dirty)
 
 
 class STBG_ExportPreset(PropertyGroup):
-    name: StringProperty(name="Name", default="Preset", update=_dirty)
+    name: StringProperty(name="Name", default="Preset", update=mark_prefs_dirty)
     outputs: CollectionProperty(type=STBG_ExportOutput)
     active_output: IntProperty(default=0)
 
@@ -86,22 +84,25 @@ class STBG_ExportSettings(PropertyGroup):
         name="Export When Rendering",
         description="After every rendered frame, write the folders of the active preset "
                     "inside the output folder",
-        default=True, update=_dirty)
+        default=True, update=mark_prefs_dirty)
     keep_source: BoolProperty(
         name="Keep File in Output Folder",
         description="Also keep the rendered PNG directly in the output folder",
-        default=False, update=_dirty)
+        default=False, update=mark_prefs_dirty)
     presets: CollectionProperty(type=STBG_ExportPreset)
-    active_preset: IntProperty(default=0, update=_dirty)
+    active_preset: IntProperty(default=0, update=mark_prefs_dirty)
+
+
+PREFS_KEY = "export"
 
 
 def get_settings(context=None):
-    prefs = ra.get_prefs(context)
-    return getattr(prefs, "export", None) if prefs else None
+    return prefs_group(PREFS_KEY, context)
 
 
-def active(collection, index):
-    return collection[index] if 0 <= index < len(collection) else None
+def active_preset(context=None):
+    s = get_settings(context)
+    return active_item(s.presets, s.active_preset) if s is not None else None
 
 
 def fill_output(out, folder, fmt, width, height, remove, find, replace):
@@ -148,7 +149,7 @@ def snapshot(prefs, ignore_enabled=False):
     if not settings.presets:
         add_default_preset(settings)
         settings.active_preset = 0
-    preset = active(settings.presets, settings.active_preset)
+    preset = active_item(settings.presets, settings.active_preset)
     if preset is None:
         return None
     outputs = [dict(folder=o.folder.strip(), format=o.file_format, width=o.width,
@@ -163,11 +164,6 @@ def snapshot(prefs, ignore_enabled=False):
     base = (gp.resolution_x, gp.resolution_y) if gp else None
     return dict(preset=preset.name, keep_source=settings.keep_source, outputs=outputs,
                 base=base)
-
-
-def snapshot_any(prefs):
-    """Like snapshot(), also when Export When Rendering is off."""
-    return snapshot(prefs, ignore_enabled=True)
 
 
 def _write_crop(src_buf, cfg, path):
@@ -332,7 +328,7 @@ def _crop_tick():
         if not q["items"]:
             ra.set_status(bpy.context, _summary(), is_error=bool(q["problems"]))
             print("STBG_Render:", _summary())
-            ra.tag_redraw_all(bpy.context)
+            redraw()
             return None
         path = q["items"].pop(0)
         written, problems = export_file(q["config"], path, q["overwrite"])
@@ -341,7 +337,7 @@ def _crop_tick():
         done = q["total"] - len(q["items"])
         ra.set_status(bpy.context, f"Export: cropping {done} of {q['total']}  ·  "
                                    f"{os.path.basename(path)}")
-        ra.tag_redraw_all(bpy.context)
+        redraw()
     except Exception as exc:  # noqa: BLE001 - a timer must not raise
         q["problems"].append(str(exc))
     return 0.01
@@ -373,11 +369,6 @@ def start_crops(config, paths, overwrite):
     return None
 
 
-def finish(config, paths, overwrite):
-    """Called by Render Automation when the whole render has ended."""
-    return start_crops(config, paths, overwrite)
-
-
 # =============================================================================
 # OPERATORS
 # =============================================================================
@@ -394,7 +385,7 @@ class STBG_OT_export_preset_add(Operator):
         preset.name = "Preset %d" % len(s.presets)
         fill_output(preset.outputs.add(), "Original", 'PNG', 0, 0, "", "", "")
         s.active_preset = len(s.presets) - 1
-        ra.mark_prefs_dirty(None, context)
+        mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -406,8 +397,7 @@ class STBG_OT_export_preset_copy(Operator):
 
     @classmethod
     def poll(cls, context):
-        s = get_settings(context)
-        return s is not None and active(s.presets, s.active_preset) is not None
+        return active_preset(context) is not None
 
     def execute(self, context):
         s = get_settings(context)
@@ -416,11 +406,11 @@ class STBG_OT_export_preset_copy(Operator):
         preset.name = src.name + " copy"
         for o in src.outputs:
             new = preset.outputs.add()
-            for key in ("use", "folder", "file_format", "width", "height", "quality",
-                        "remove_suffix", "find", "replace"):
-                setattr(new, key, getattr(o, key))
+            for key in o.bl_rna.properties.keys():
+                if key != "rna_type":
+                    setattr(new, key, getattr(o, key))
         s.active_preset = len(s.presets) - 1
-        ra.mark_prefs_dirty(None, context)
+        mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -432,14 +422,11 @@ class STBG_OT_export_preset_remove(Operator):
 
     @classmethod
     def poll(cls, context):
-        s = get_settings(context)
-        return s is not None and active(s.presets, s.active_preset) is not None
+        return active_preset(context) is not None
 
     def execute(self, context):
-        s = get_settings(context)
-        s.presets.remove(s.active_preset)
-        s.active_preset = max(0, min(s.active_preset, len(s.presets) - 1))
-        ra.mark_prefs_dirty(None, context)
+        edit_list(get_settings(context), "presets", "active_preset", 'REMOVE')
+        mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -454,7 +441,7 @@ class STBG_OT_export_preset_default(Operator):
         s = get_settings(context)
         add_default_preset(s)
         s.active_preset = len(s.presets) - 1
-        ra.mark_prefs_dirty(None, context)
+        mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -466,16 +453,14 @@ class STBG_OT_export_output_add(Operator):
 
     @classmethod
     def poll(cls, context):
-        s = get_settings(context)
-        return s is not None and active(s.presets, s.active_preset) is not None
+        return active_preset(context) is not None
 
     def execute(self, context):
-        s = get_settings(context)
-        preset = s.presets[s.active_preset]
+        preset = active_preset(context)
         out = preset.outputs.add()
         fill_output(out, "New Folder", 'JPEG', 2500, 2500, "_o", "", "")
         preset.active_output = len(preset.outputs) - 1
-        ra.mark_prefs_dirty(None, context)
+        mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -487,16 +472,12 @@ class STBG_OT_export_output_remove(Operator):
 
     @classmethod
     def poll(cls, context):
-        s = get_settings(context)
-        preset = s and active(s.presets, s.active_preset)
-        return bool(preset) and active(preset.outputs, preset.active_output) is not None
+        preset = active_preset(context)
+        return bool(preset) and active_item(preset.outputs, preset.active_output) is not None
 
     def execute(self, context):
-        s = get_settings(context)
-        preset = s.presets[s.active_preset]
-        preset.outputs.remove(preset.active_output)
-        preset.active_output = max(0, min(preset.active_output, len(preset.outputs) - 1))
-        ra.mark_prefs_dirty(None, context)
+        edit_list(active_preset(context), "outputs", "active_output", 'REMOVE')
+        mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -509,16 +490,11 @@ class STBG_OT_export_output_move(Operator):
     direction: EnumProperty(items=(('UP', "Up", ""), ('DOWN', "Down", "")))
 
     def execute(self, context):
-        s = get_settings(context)
-        preset = active(s.presets, s.active_preset)
+        preset = active_preset(context)
         if preset is None:
             return {'CANCELLED'}
-        i = preset.active_output
-        j = i - 1 if self.direction == 'UP' else i + 1
-        if 0 <= j < len(preset.outputs):
-            preset.outputs.move(i, j)
-            preset.active_output = j
-            ra.mark_prefs_dirty(None, context)
+        if edit_list(preset, "outputs", "active_output", self.direction):
+            mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
 
@@ -540,7 +516,7 @@ class STBG_OT_export_existing(Operator):
     def invoke(self, context, event):
         prefs = ra.get_prefs(context)
         folder = ra.abs_dir(prefs.output_folder)
-        config = snapshot_any(prefs)
+        config = snapshot(prefs, ignore_enabled=True)
         cfg = original_output(config) if config else None
         if folder and cfg and os.path.isdir(os.path.join(folder, cfg["folder"])):
             folder = os.path.join(folder, cfg["folder"])
@@ -550,7 +526,7 @@ class STBG_OT_export_existing(Operator):
 
     def execute(self, context):
         prefs = ra.get_prefs(context)
-        config = snapshot_any(prefs)
+        config = snapshot(prefs, ignore_enabled=True)
         if config is None:
             self.report({'ERROR'}, "The active preset has no folder")
             return {'CANCELLED'}
@@ -565,21 +541,6 @@ class STBG_OT_export_existing(Operator):
             return {'CANCELLED'}
         note = start_crops(config, paths, prefs.overwrite)
         ra.set_status(context, note or f"Export: cropping {len(paths)} file(s) from {folder}")
-        return {'FINISHED'}
-
-
-class STBG_OT_export_open_folder(Operator):
-    bl_idname = "stbg_render.export_open_folder"
-    bl_label = "Open Output Folder"
-    bl_description = "Open the output folder in the file browser"
-    bl_options = {'INTERNAL'}
-
-    def execute(self, context):
-        folder = ra.abs_dir(ra.get_prefs(context).output_folder)
-        if not folder or not os.path.isdir(folder):
-            self.report({'WARNING'}, "The output folder does not exist yet")
-            return {'CANCELLED'}
-        bpy.ops.wm.path_open(filepath=folder)
         return {'FINISHED'}
 
 
@@ -601,12 +562,6 @@ class STBG_UL_export_outputs(UIList):
         row.label(text=item.folder or "(no name)", icon='FILE_FOLDER')
 
 
-class STBG_PanelBase:
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "STBG_Render"
-
-
 def example_stem(context):
     prefs = ra.get_prefs(context)
     model = context.scene.ra_model_name.strip() or "100_1830_0"
@@ -614,7 +569,7 @@ def example_stem(context):
     return os.path.splitext(name)[0]
 
 
-class STBG_PT_export(STBG_PanelBase, Panel):
+class STBG_PT_export(SidebarPanel, Panel):
     bl_idname = "STBG_PT_export"
     bl_label = "Export"
 
@@ -625,11 +580,11 @@ class STBG_PT_export(STBG_PanelBase, Panel):
             layout.label(text="Preferences not available.", icon='ERROR')
             return
         layout.prop(s, "enabled")
-        ra.ui_note(layout, "Every rendered frame is written into the folders of the "
+        ui_note(layout, "Every rendered frame is written into the folders of the "
                            "active preset, inside the output folder.")
 
 
-class STBG_PT_export_presets(STBG_PanelBase, Panel):
+class STBG_PT_export_presets(SidebarPanel, Panel):
     bl_idname = "STBG_PT_export_presets"
     bl_label = "01   Preset"
     bl_parent_id = "STBG_PT_export"
@@ -646,24 +601,22 @@ class STBG_PT_export_presets(STBG_PanelBase, Panel):
         col.separator()
         col.operator(STBG_OT_export_preset_copy.bl_idname, text="", icon='DUPLICATE')
         if not s.presets:
-            ra.ui_action(layout, STBG_OT_export_preset_default.bl_idname,
+            ui_action(layout, STBG_OT_export_preset_default.bl_idname,
                          "Add Steinberg Preset", 'PRESET_NEW')
 
 
-class STBG_PT_export_folders(STBG_PanelBase, Panel):
+class STBG_PT_export_folders(SidebarPanel, Panel):
     bl_idname = "STBG_PT_export_folders"
     bl_label = "02   Folders"
     bl_parent_id = "STBG_PT_export"
 
     @classmethod
     def poll(cls, context):
-        s = get_settings(context)
-        return s is not None and active(s.presets, s.active_preset) is not None
+        return active_preset(context) is not None
 
     def draw(self, context):
         layout = self.layout
-        s = get_settings(context)
-        preset = s.presets[s.active_preset]
+        preset = active_preset(context)
         row = layout.row()
         row.template_list("STBG_UL_export_outputs", "", preset, "outputs", preset,
                           "active_output", rows=4)
@@ -676,7 +629,7 @@ class STBG_PT_export_folders(STBG_PanelBase, Panel):
         col.operator(STBG_OT_export_output_move.bl_idname, text="",
                      icon='TRIA_DOWN').direction = 'DOWN'
 
-        out = active(preset.outputs, preset.active_output)
+        out = active_item(preset.outputs, preset.active_output)
         if out is None:
             return
         box = layout.box()
@@ -694,20 +647,19 @@ class STBG_PT_export_folders(STBG_PanelBase, Panel):
         sub = col.column(align=True)
         sub.prop(out, "find")
         sub.prop(out, "replace")
-        ra.ui_note(box, "Crop: cut equally from every edge towards the centre. "
+        ui_note(box, "Crop: cut equally from every edge towards the centre. "
                         "0 = full size. Sizes are for renders at the Global Parameters "
                         "resolution; smaller test renders get proportional crops.")
 
 
-class STBG_PT_export_result(STBG_PanelBase, Panel):
+class STBG_PT_export_result(SidebarPanel, Panel):
     bl_idname = "STBG_PT_export_result"
     bl_label = "03   Result"
     bl_parent_id = "STBG_PT_export"
 
     @classmethod
     def poll(cls, context):
-        s = get_settings(context)
-        return s is not None and active(s.presets, s.active_preset) is not None
+        return active_preset(context) is not None
 
     def draw(self, context):
         layout = self.layout
@@ -729,34 +681,23 @@ class STBG_PT_export_result(STBG_PanelBase, Panel):
             row.separator(factor=2.0)
             row.label(text=output_name(stem, cfg), icon='FILE_IMAGE')
         layout.prop(s, "keep_source")
-        ra.ui_note(layout, "The render goes straight into the first PNG folder. The crops "
+        ui_note(layout, "The render goes straight into the first PNG folder. The crops "
                            "are made when the whole render has finished.")
         layout.operator(STBG_OT_export_existing.bl_idname, icon='IMAGE_DATA')
-        layout.operator(STBG_OT_export_open_folder.bl_idname, icon='FILEBROWSER')
+        layout.operator(STBG_OT_open_folder.bl_idname, text="Open Output Folder",
+                        icon='FILEBROWSER').path = folder
 
 
+# Settings group stored in the preferences (the last class is the group).
 property_classes = (STBG_ExportOutput, STBG_ExportPreset, STBG_ExportSettings)
 
 classes = (
     STBG_OT_export_preset_add, STBG_OT_export_preset_copy, STBG_OT_export_preset_remove,
     STBG_OT_export_preset_default, STBG_OT_export_output_add, STBG_OT_export_output_remove,
-    STBG_OT_export_output_move, STBG_OT_export_existing, STBG_OT_export_open_folder,
+    STBG_OT_export_output_move, STBG_OT_export_existing,
     STBG_UL_export_presets, STBG_UL_export_outputs,
     STBG_PT_export, STBG_PT_export_presets, STBG_PT_export_folders, STBG_PT_export_result,
 )
-
-
-def register_properties():
-    """Before Render Automation registers: its preferences hold the presets."""
-    for cls in property_classes:
-        bpy.utils.register_class(cls)
-    ra.RA_AddonPreferences.__annotations__["export"] = PointerProperty(
-        type=STBG_ExportSettings)
-
-
-def unregister_properties():
-    for cls in reversed(property_classes):
-        bpy.utils.unregister_class(cls)
 
 
 def _init_default_preset():
@@ -764,26 +705,23 @@ def _init_default_preset():
     if s is not None and not s.presets:
         add_default_preset(s)
         s.active_preset = 0
-        ra.mark_prefs_dirty()
+        mark_prefs_dirty()
     return None
 
 
+_register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
+
+
 def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
-    ra.AFTER_WRITE["snapshot"] = snapshot
-    ra.AFTER_WRITE["process"] = process
-    ra.AFTER_WRITE["finish"] = finish
+    _register_classes()
+    ra.AFTER_WRITE.update(snapshot=snapshot, process=process, finish=start_crops)
     bpy.app.timers.register(_init_default_preset, first_interval=0.2)
 
 
 def unregister():
-    ra.AFTER_WRITE["snapshot"] = None
-    ra.AFTER_WRITE["process"] = None
-    ra.AFTER_WRITE["finish"] = None
+    ra.AFTER_WRITE.update(snapshot=None, process=None, finish=None)
     if crops_running():
         bpy.app.timers.unregister(_crop_tick)
     if bpy.app.timers.is_registered(_init_default_preset):
         bpy.app.timers.unregister(_init_default_preset)
-    for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+    _unregister_classes()

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Render Automation - product rendering helper for Blender 4.x.
+Render tab - product rendering helper.
 
-Workflow (UI in the 3D Viewport Sidebar, tab "Render Automation"):
+Workflow (3D Viewport Sidebar > STBG_Render > Render):
   1. Choose the source scene (currently open scene, or a scene .blend file).
   2. Choose the collection of that scene that receives the imported model.
   3. Choose a model .blend file and import its "_B" hierarchy into that
@@ -22,20 +22,8 @@ collection, imported model name) lives on the Scene and is saved with the
 .blend file.
 """
 
-bl_info = {
-    "name": "Render Automation",
-    "author": "Render Automation",
-    "version": (1, 5, 0),
-    "blender": (4, 0, 0),
-    "location": "View3D > Sidebar > Render Automation",
-    "description": "Import product models at paired empties, save scene files "
-                   "and render with automatic output file names",
-    "category": "Render",
-}
-
 import os
 import re
-import textwrap
 from datetime import datetime
 
 import bpy
@@ -51,16 +39,15 @@ from bpy.app.handlers import persistent
 from bpy.types import AddonPreferences, Operator, Panel, PropertyGroup, UIList
 from mathutils import Matrix
 
+from ..common import (  # noqa: F401 - several are used by the other tabs as ra.*
+    ADDON_ID, SidebarPanel, addon_version, draw_wrapped, edit_list, get_prefs, list_buttons,
+    mark_prefs_dirty, redraw, ui_action, ui_field, ui_note,
+)
+
 
 # =============================================================================
 # 1. CONSTANTS AND DEFAULT DATA
 # =============================================================================
-
-# Key under which Blender stores this add-on's preferences.
-# Inside STBG_Render this module is a sub-package, so the preferences
-# belong to the parent add-on ("stbg_render" or
-# "bl_ext.<repo>.stbg_render").
-ADDON_ID = __name__.rpartition(".")[0] or __name__
 
 # Identifier used in dynamic dropdowns when there is nothing to choose.
 NONE_ID = "__NONE__"
@@ -112,21 +99,6 @@ _ENUM_CACHE = {"scene_files": [], "model_files": [], "collections": []}
 # =============================================================================
 # 2. GENERAL HELPERS
 # =============================================================================
-
-def get_prefs(context=None):
-    """Return the add-on preferences, or None if they are not available."""
-    context = context or bpy.context
-    addon = context.preferences.addons.get(ADDON_ID)
-    return addon.preferences if addon else None
-
-
-def mark_prefs_dirty(_self=None, context=None):
-    """Flag the preferences as changed so auto-save stores them."""
-    try:
-        (context or bpy.context).preferences.is_dirty = True
-    except Exception:
-        pass
-
 
 def make_dir_update(attr_name):
     """Update callback factory: convert "//" relative folders to absolute.
@@ -221,61 +193,19 @@ def fail(operator, context, message):
     return {'CANCELLED'}
 
 
-def tag_redraw_all(context):
-    """Redraw all areas so progress and status are visible."""
-    wm = context.window_manager
-    for window in wm.windows:
-        for area in window.screen.areas:
-            area.tag_redraw()
-
-
-def fit_width(width, icon='NONE'):
-    """Characters per line that fit the sidebar, so wrapped text is never cut
-    off ("..."). Uses the region width and the interface scale; the given
-    width is the upper limit (and the value outside the sidebar)."""
-    try:
-        region = bpy.context.region
-        scale = bpy.context.preferences.view.ui_scale or 1.0
-        if region is not None and region.type == 'UI' and region.width > 60:
-            usable = region.width / scale - (62 if icon != 'NONE' else 40)
-            return max(16, min(width, int(usable / 6.7)))
-    except Exception:
-        pass
-    return width
-
-
-def draw_wrapped(layout, text, icon='NONE', width=42):
-    """Draw a long text as several labels (labels do not wrap by themselves)."""
-    lines = textwrap.wrap(text, fit_width(width, icon)) or [""]
-    col = layout.column(align=True)
-    for i, line in enumerate(lines):
-        if i == 0:
-            col.label(text=line, icon=icon)
-        else:
-            col.label(text=line, icon='BLANK1' if icon != 'NONE' else 'NONE')
-
-
 # =============================================================================
 # 3. DYNAMIC DROPDOWN ITEMS
 # =============================================================================
 
-def scene_file_items(self, context):
-    """Dropdown items: .blend files in the scene folder."""
-    files = list_blend_files(self.scene_folder)
-    items = [(f, f, os.path.join(abs_dir(self.scene_folder), f)) for f in files]
-    if not items:
-        items = [(NONE_ID, "No .blend files found", "Set a valid scene folder")]
-    _ENUM_CACHE["scene_files"] = items
-    return items
-
-
-def model_file_items(self, context):
-    """Dropdown items: .blend files in the model folder."""
-    files = list_blend_files(self.model_folder)
-    items = [(f, f, os.path.join(abs_dir(self.model_folder), f)) for f in files]
-    if not items:
-        items = [(NONE_ID, "No .blend files found", "Set a valid model folder")]
-    _ENUM_CACHE["model_files"] = items
+def blend_file_items(kind):
+    """Dropdown items factory: .blend files in the '<kind>_folder'."""
+    def items(self, context):
+        folder = getattr(self, kind + "_folder")
+        result = [(f, f, os.path.join(abs_dir(folder), f)) for f in list_blend_files(folder)]
+        if not result:
+            result = [(NONE_ID, "No .blend files found", f"Set a valid {kind} folder")]
+        _ENUM_CACHE[kind + "_files"] = result
+        return result
     return items
 
 
@@ -515,33 +445,26 @@ def model_for_camera(scene, camera):
     Scenes from older versions: the stored model name.
     """
     models = scene.ra_imported_models
-    if not getattr(scene, "ra_per_camera_models", False):
-        if len(models) == 1:
-            return models[0].name, models[0].root, None
-        if len(models) > 1:
-            entry = models.get(scene.ra_model_name.strip()) or models[len(models) - 1]
-            return entry.name, entry.root, None
-        legacy = scene.ra_model_name.strip()
-        if legacy:
-            return legacy, scene.ra_imported_root, None
-        return None, None, "no model imported. Import a model first."
-
-    assigned = camera.ra_render_model.strip() if camera is not None else ""
+    name = scene.ra_model_name.strip()
+    per_camera = getattr(scene, "ra_per_camera_models", False)
+    assigned = camera.ra_render_model.strip() if per_camera and camera is not None else ""
     if assigned:
         entry = models.get(assigned)
         if entry is None:
             return None, None, (f"camera '{camera.name}' uses the model '{assigned}', "
                                 f"which is not imported in this scene.")
-        return entry.name, entry.root, None
-    if len(models) == 1:
-        return models[0].name, models[0].root, None
-    if len(models) > 1:
-        return None, None, (f"camera '{camera.name}' has no model assigned. "
-                            f"Choose one in '05 Camera Models'.")
-    legacy = scene.ra_model_name.strip()
-    if legacy:
-        return legacy, scene.ra_imported_root, None
-    return None, None, "no model imported. Import a model first."
+    elif len(models) == 1:
+        entry = models[0]
+    elif len(models) > 1:
+        if per_camera:
+            return None, None, (f"camera '{camera.name}' has no model assigned. "
+                                f"Choose one in '05 Camera Models'.")
+        entry = models.get(name) or models[len(models) - 1]
+    elif name:  # Scenes from older versions: only the stored model name.
+        return name, scene.ra_imported_root, None
+    else:
+        return None, None, "no model imported. Import a model first."
+    return entry.name, entry.root, None
 
 
 def resolve_frame_output(scene, prefs, frame):
@@ -663,7 +586,7 @@ class RA_AddonPreferences(AddonPreferences):
     scene_file: EnumProperty(
         name="Scene File",
         description="Scene .blend file to open",
-        items=scene_file_items,
+        items=blend_file_items("scene"),
     )
 
     # --- Model ----------------------------------------------------------------
@@ -676,7 +599,7 @@ class RA_AddonPreferences(AddonPreferences):
     model_file: EnumProperty(
         name="Model File",
         description="Model .blend file to import",
-        items=model_file_items,
+        items=blend_file_items("model"),
     )
     match_rotation: BoolProperty(
         name="Match Rotation",
@@ -845,34 +768,17 @@ class RA_OT_list_action(Operator):
         prefs = get_prefs(context)
         if prefs is None:
             return fail(self, context, "Add-on preferences are not available.")
-
-        if self.list_name == 'PAIRS':
-            coll, index_attr = prefs.empty_pairs, "empty_pairs_index"
-        else:
-            coll, index_attr = prefs.finish_map, "finish_map_index"
-        idx = getattr(prefs, index_attr)
-
+        coll_attr = "empty_pairs" if self.list_name == 'PAIRS' else "finish_map"
         if self.action == 'ADD':
+            coll = getattr(prefs, coll_attr)
             item = coll.add()
             if self.list_name == 'PAIRS':
                 item.b_name, item.t_name = "NEW_B", "NEW_T"
             else:
                 item.index = max((e.index for e in coll if e != item), default=-1) + 1
-                item.suffix = ""
-            setattr(prefs, index_attr, len(coll) - 1)
-        elif self.action == 'REMOVE':
-            if 0 <= idx < len(coll):
-                coll.remove(idx)
-                setattr(prefs, index_attr, max(0, min(idx, len(coll) - 1)))
-        elif self.action == 'UP':
-            if 0 < idx < len(coll):
-                coll.move(idx, idx - 1)
-                setattr(prefs, index_attr, idx - 1)
-        elif self.action == 'DOWN':
-            if 0 <= idx < len(coll) - 1:
-                coll.move(idx, idx + 1)
-                setattr(prefs, index_attr, idx + 1)
-
+            setattr(prefs, coll_attr + "_index", len(coll) - 1)
+        else:
+            edit_list(prefs, coll_attr, coll_attr + "_index", self.action)
         mark_prefs_dirty(None, context)
         return {'FINISHED'}
 
@@ -1493,7 +1399,7 @@ def _job_watcher():
                     pass
             if _JOB.get("done"):
                 finalize_job(context)
-            tag_redraw_all(context)
+            redraw()
     except Exception as exc:  # A timer must never raise.
         print("Render Automation: watcher error:", exc)
     return 0.5
@@ -1666,41 +1572,8 @@ class RA_OT_render(Operator):
 
 
 # =============================================================================
-# 14. PANELS (3D VIEWPORT SIDEBAR, TAB "Render Automation")
+# 14. PANELS (3D VIEWPORT SIDEBAR, TAB Render)
 # =============================================================================
-
-class RA_PanelBase:
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Render Automation"
-
-
-# Layout helpers. The look follows a "less, but better" rule: labels sit above
-# their fields, icons appear only where they carry meaning (errors, actions),
-# and every section ends with one clear action.
-
-def ui_field(layout, data, prop, label, **kwargs):
-    """A small label above a full-width field."""
-    col = layout.column(align=True)
-    col.label(text=label)
-    col.prop(data, prop, text="", **kwargs)
-    return col
-
-
-def ui_note(layout, text, icon='NONE'):
-    """A quiet, wrapped explanatory line."""
-    col = layout.column(align=True)
-    col.scale_y = 0.85
-    draw_wrapped(col, text, icon=icon)
-
-
-def ui_action(layout, operator, text, icon='NONE', enabled=True, big=False):
-    """A full-width button. The main action of a section is drawn taller."""
-    row = layout.row()
-    row.scale_y = 1.8 if big else 1.4
-    row.enabled = enabled
-    return row.operator(operator, text=text, icon=icon)
-
 
 def status_summary(context):
     """One line for the header: 'Ready · 2 models · frames 1-3'."""
@@ -1712,13 +1585,12 @@ def status_summary(context):
     return f"{state}  ·  {models}  ·  frames {scene.frame_start}–{scene.frame_end}"
 
 
-class RA_PT_main(RA_PanelBase, Panel):
+class RA_PT_main(SidebarPanel, Panel):
     bl_idname = "RA_PT_main"
     bl_label = "Render Automation"
 
     def draw_header_preset(self, context):
-        version = ".".join(str(v) for v in bl_info["version"])
-        self.layout.label(text=f"v{version}")
+        self.layout.label(text="v" + addon_version())
 
     def draw(self, context):
         layout = self.layout
@@ -1735,7 +1607,7 @@ class RA_PT_main(RA_PanelBase, Panel):
                          icon='ERROR' if wm.ra_status_is_error else 'INFO')
 
 
-class RA_PT_source(RA_PanelBase, Panel):
+class RA_PT_source(SidebarPanel, Panel):
     bl_idname = "RA_PT_source"
     bl_label = "01   Source Scene"
     bl_parent_id = "RA_PT_main"
@@ -1768,7 +1640,7 @@ class RA_PT_source(RA_PanelBase, Panel):
                             "file opens.")
 
 
-class RA_PT_model(RA_PanelBase, Panel):
+class RA_PT_model(SidebarPanel, Panel):
     bl_idname = "RA_PT_model"
     bl_label = "02   Model Import"
     bl_parent_id = "RA_PT_main"
@@ -1816,7 +1688,7 @@ class RA_PT_model(RA_PanelBase, Panel):
             op.model_name = entry.name
 
 
-class RA_PT_pairs(RA_PanelBase, Panel):
+class RA_PT_pairs(SidebarPanel, Panel):
     bl_idname = "RA_PT_pairs"
     bl_label = "Empty Pairs  (_B › _T)"
     bl_parent_id = "RA_PT_model"
@@ -1835,11 +1707,8 @@ class RA_PT_pairs(RA_PanelBase, Panel):
         row = layout.row()
         row.template_list(RA_UL_empty_pairs.bl_idname, "", prefs, "empty_pairs",
                           prefs, "empty_pairs_index", rows=5)
-        col = row.column(align=True)
-        for action, icon in (('ADD', 'ADD'), ('REMOVE', 'REMOVE')):
-            op = col.operator(RA_OT_list_action.bl_idname, text="", icon=icon)
-            op.list_name, op.action = 'PAIRS', action
-        col.separator()
+        col = list_buttons(row, RA_OT_list_action.bl_idname,
+                           (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), None), list_name='PAIRS')
         op = col.operator(RA_OT_load_defaults.bl_idname, text="", icon='LOOP_BACK')
         op.list_name = 'PAIRS'
 
@@ -1848,7 +1717,7 @@ class RA_PT_pairs(RA_PanelBase, Panel):
             ui_note(layout, err, icon='ERROR')
 
 
-class RA_PT_finish(RA_PanelBase, Panel):
+class RA_PT_finish(SidebarPanel, Panel):
     bl_idname = "RA_PT_finish"
     bl_label = "03   Finish Mapping"
     bl_parent_id = "RA_PT_main"
@@ -1870,15 +1739,10 @@ class RA_PT_finish(RA_PanelBase, Panel):
         row = layout.row()
         row.template_list(RA_UL_finish_map.bl_idname, "", prefs, "finish_map",
                           prefs, "finish_map_index", rows=5)
-        col = row.column(align=True)
-        for action, icon in (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), (None, None),
-                             ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN')):
-            if action is None:
-                col.separator()
-                continue
-            op = col.operator(RA_OT_list_action.bl_idname, text="", icon=icon)
-            op.list_name, op.action = 'FINISH', action
-        col.separator()
+        col = list_buttons(row, RA_OT_list_action.bl_idname,
+                           (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), None,
+                            ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), None),
+                           list_name='FINISH')
         op = col.operator(RA_OT_load_defaults.bl_idname, text="", icon='LOOP_BACK')
         op.list_name = 'FINISH'
 
@@ -1920,7 +1784,7 @@ class RA_PT_finish(RA_PanelBase, Panel):
                       icon='ERROR')
 
 
-class RA_PT_output(RA_PanelBase, Panel):
+class RA_PT_output(SidebarPanel, Panel):
     bl_idname = "RA_PT_output"
     bl_label = "04   Output"
     bl_parent_id = "RA_PT_main"
@@ -1953,7 +1817,7 @@ def natural_key(name):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
-class RA_PT_cameras(RA_PanelBase, Panel):
+class RA_PT_cameras(SidebarPanel, Panel):
     bl_idname = "RA_PT_cameras"
     bl_label = "05   Camera Models"
     bl_parent_id = "RA_PT_main"
@@ -2012,7 +1876,7 @@ class RA_PT_cameras(RA_PanelBase, Panel):
                             "Every rendered camera needs one.")
 
 
-class RA_PT_save(RA_PanelBase, Panel):
+class RA_PT_save(SidebarPanel, Panel):
     bl_idname = "RA_PT_save"
     bl_label = "06   Save Scene"
     bl_parent_id = "RA_PT_main"
@@ -2043,7 +1907,7 @@ class RA_PT_save(RA_PanelBase, Panel):
         ui_action(layout, RA_OT_save_scene.bl_idname, "Save Scene As")
 
 
-class RA_PT_render(RA_PanelBase, Panel):
+class RA_PT_render(SidebarPanel, Panel):
     bl_idname = "RA_PT_render"
     bl_label = "07   Render"
     bl_parent_id = "RA_PT_main"
@@ -2158,9 +2022,11 @@ def unregister_keymaps():
     _addon_keymaps.clear()
 
 
+_register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
+
+
 def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
+    _register_classes()
 
     # Per-file state, saved with the .blend file.
     bpy.types.Scene.ra_collection = EnumProperty(
@@ -2244,9 +2110,4 @@ def unregister():
     if hasattr(bpy.types.Object, "ra_render_model"):
         del bpy.types.Object.ra_render_model
 
-    for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
-
-
-if __name__ == "__main__":
-    register()
+    _unregister_classes()

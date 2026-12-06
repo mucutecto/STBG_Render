@@ -1,44 +1,22 @@
-"""Sidebar panel (3D Viewport > N panel > "Parabola")."""
-
-import textwrap
+"""Sidebar panels of the Schlauch (hose) tab."""
 
 import bpy
 from bpy.types import Panel
 
+from ..common import SidebarPanel, draw_wrapped
 from . import compat, core
 from . import parabola_math as pm
 
 ICONS = {'ERROR': 'ERROR', 'WARNING': 'ERROR', 'INFO': 'INFO'}
 
 
-def fit_width(width, icon='NONE'):
-    """Characters per line that fit the sidebar, so wrapped text is never cut
-    off ("..."). Uses the region width and the interface scale; the given
-    width is the upper limit (and the value outside the sidebar)."""
-    try:
-        region = bpy.context.region
-        scale = bpy.context.preferences.view.ui_scale or 1.0
-        if region is not None and region.type == 'UI' and region.width > 60:
-            usable = region.width / scale - (62 if icon != 'NONE' else 40)
-            return max(16, min(width, int(usable / 6.7)))
-    except Exception:
-        pass
-    return width
+def _wrapped(layout, text, icon='NONE'):
+    draw_wrapped(layout, text, icon, width=44)
 
 
-def _wrapped(layout, text, icon='NONE', width=44):
-    lines = textwrap.wrap(text, fit_width(width, icon)) or [""]
-    col = layout.column(align=True)
-    for i, line in enumerate(lines):
-        col.label(text=line, icon=icon if i == 0 else 'BLANK1')
-
-
-class PTG_PT_main(Panel):
+class PTG_PT_main(SidebarPanel, Panel):
     bl_label = "Parabola Tube Generator"
     bl_idname = "PTG_PT_main"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Parabola"
 
     def draw(self, context):
         layout = self.layout
@@ -48,12 +26,10 @@ class PTG_PT_main(Panel):
             layout.label(text="Settings not registered.", icon='ERROR')
             return
 
-        # ---- Blender version -----------------------------------------------
-        box = layout.box()
-        box.label(text="Blender %s" % compat.VERSION_STRING, icon='BLENDER')
+        # ---- Blender version (only when it is outside the checked range) --
         warn = compat.version_warning()
         if warn:
-            _wrapped(box, warn, 'ERROR')
+            _wrapped(layout.box(), warn, 'ERROR')
 
         # ---- Empties ------------------------------------------------------
         box = layout.box()
@@ -178,12 +154,9 @@ class PTG_PT_main(Panel):
                     col.label(text="Plane dev.: %.2e mm" % (m["max_plane_distance"] * 1000))
 
 
-class PTG_PT_diagnostics(Panel):
+class PTG_PT_diagnostics(SidebarPanel, Panel):
     bl_label = "Diagnostics"
     bl_idname = "PTG_PT_diagnostics"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Parabola"
     bl_parent_id = "PTG_PT_main"
     bl_options = {'DEFAULT_CLOSED'}
 
@@ -195,13 +168,4 @@ class PTG_PT_diagnostics(Panel):
 
 
 classes = (PTG_PT_main, PTG_PT_diagnostics)
-
-
-def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
-
-
-def unregister():
-    for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+register, unregister = bpy.utils.register_classes_factory(classes)

@@ -1,39 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""STBG_Render.
+"""STBG_Render: one Sidebar tab ("STBG_Render") with a tab switcher. The tabs
+follow the work order:
 
-One Sidebar tab ("STBG_Render") with a tab switcher:
+  * Render   - import models at paired empties (reusing the scene's
+               materials), save [Set_]{model}_Szene.blend, render with
+               automatic output names                 (render_automation/)
+  * Material - UV rotation and Material Pass Index animation (material_tools)
+  * Schlauch - shower hose / parabola tube between S_01 and S_02
+                                                      (parabola_tube_generator/)
+  * Batch    - render a list of .blend files in background Blender processes
+                                                      (batch_render, batch_worker)
+  * Global Parameters - output, colour management and camera safe areas,
+               applied when the _Szene file is saved  (global_params)
+  * Export   - preset folders (Original PNG + centre crops as JPG) written
+               after every render                     (export_presets)
 
-Tabs follow the work order: import and render, prepare the materials, add
-the hose, batch render.
-
-  * Render   - Render Automation 1.5.0 (import models at paired empties,
-               reusing materials that already exist in the scene, save scene
-               files, render with automatic output names).
-  * Material - UV rotation and Material Index (Pass Index) animation, ported
-               from STGB Tools.
-  * Schlauch - Parabola Tube Generator 1.3.0 (shower hose / parabola tube
-               between empties S_01 and S_02).
-  * Batch    - Batch Render: renders a list of .blend files in background
-               Blender processes; files prepared with Render Automation are
-               saved with its output folder and naming structure.
-  * Global Parameters - output (4550 x 4550 px, PNG 16 bit, 300 ppi), colour
-               management (ACES 2.0) and camera safe areas, applied when the
-               _Szene file is saved.
-  * Export   - presets of sub-folders (Original PNG, centre crops as JPG with
-               their own name rules) written after every rendered frame.
-
-Render Automation and Parabola Tube Generator are kept as sub-packages with
-their logic untouched; this file registers them, moves their panels into one
-Sidebar category and shows the panels of the active tab.
+Helpers shared by all tabs are in common.py. This file registers the tools,
+moves their panels into the STBG_Render category and shows the panels of
+the active tab.
 
 Packaging: ``bl_info`` for the legacy installer, ``blender_manifest.toml`` for
-Blender 4.2+ Extensions. The same zip works for both.
+Blender 4.2+ Extensions (see build.py).
 """
 
 bl_info = {
     "name": "STBG_Render",
     "author": "STBG",
-    "version": (1, 4, 4),
+    "version": (1, 4, 5),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
     "description": "Render Automation, Material tools, Schlauch (hose), Batch Render, "
@@ -46,20 +39,19 @@ if "bpy" in locals():
     # Scripts): reload the sub-modules that were loaded before. A module that
     # the older version did not have is simply imported below.
     import importlib
-    for _name in ("render_automation", "batch_render", "material_tools",
+    for _name in ("common", "render_automation", "batch_render", "material_tools",
                   "global_params", "export_presets", "parabola_tube_generator"):
         if _name in globals():
             importlib.reload(globals()[_name])
 
 import bpy  # noqa: E402
-from bpy.props import EnumProperty  # noqa: E402
+from bpy.props import EnumProperty, PointerProperty  # noqa: E402
 from bpy.types import Panel  # noqa: E402
 
-from . import parabola_tube_generator, render_automation  # noqa: E402
+from . import common, parabola_tube_generator, render_automation  # noqa: E402
 from . import batch_render, export_presets, global_params, material_tools  # noqa: E402
+from .common import CATEGORY, draw_wrapped, redraw  # noqa: E402
 from .parabola_tube_generator import ui as ptg_ui  # noqa: E402
-
-CATEGORY = "STBG_Render"
 
 TABS = (
     ('RENDER', "Render", "Render Automation: import models, save scenes, render",
@@ -103,8 +95,8 @@ class STBG_PT_tabs(Panel):
             box = self.layout.box()
             box.alert = True
             box.label(text="This tool could not be loaded:", icon='ERROR')
-            render_automation.draw_wrapped(box, str(error).splitlines()[0])
-            render_automation.draw_wrapped(
+            draw_wrapped(box, str(error).splitlines()[0])
+            draw_wrapped(
                 box, "Restart Blender. If it remains, the details are in "
                      "Window > Toggle System Console.")
 
@@ -148,12 +140,24 @@ def _adopt_panels(classes, tab_id):
         cls.bl_order = 1
 
 
-_adopt_panels(render_automation.classes, 'RENDER')
-_adopt_panels(material_tools.classes, 'MATERIAL')
-_adopt_panels(batch_render.classes, 'BATCH')
-_adopt_panels(global_params.classes, 'GLOBAL')
-_adopt_panels(export_presets.classes, 'EXPORT')
-_adopt_panels(ptg_ui.classes, 'HOSE')
+# Tools in registration order: (tab, module, panel classes). Render comes
+# first because the others use its preferences and hooks; a tool that fails
+# to load leaves the rest working and shows why in its tab.
+TOOLS = (
+    ('RENDER', render_automation, render_automation.classes),
+    ('MATERIAL', material_tools, material_tools.classes),
+    ('BATCH', batch_render, batch_render.classes),
+    ('HOSE', parabola_tube_generator, ptg_ui.classes),
+    ('GLOBAL', global_params, global_params.classes),
+    ('EXPORT', export_presets, export_presets.classes),
+)
+
+# Tools whose settings are a group in the add-on preferences
+# (prefs.batch, prefs.global_params, prefs.export).
+SETTINGS_MODULES = (batch_render, global_params, export_presets)
+
+for _tab, _module, _classes in TOOLS:
+    _adopt_panels(_classes, _tab)
 
 
 # ---------------------------------------------------------------------------
@@ -166,27 +170,16 @@ def _conflicts():
             if key.rpartition(".")[2] in CONFLICTING and not key.startswith(own + ".")]
 
 
-def _redraw_sidebars(self, context):
-    """Redraw every 3D viewport sidebar, so the panels of the new tab show
-    at once (also when the tab is changed from a script or another area)."""
-    for window in context.window_manager.windows:
-        for area in window.screen.areas:
-            if area.type == 'VIEW_3D':
-                for region in area.regions:
-                    if region.type == 'UI':
-                        region.tag_redraw()
+_registered = []   # unregister callables, undone in reverse order
+_ERRORS = {}       # tab id -> message of a tool that failed to register
 
 
-_registered = []
-_ERRORS = {}   # tab id -> message of a tool that failed to register
-
-
-def _register_optional(tab_id, module):
-    """Register a tool; on failure keep the rest of the add-on working and
-    show the reason in its tab."""
+def _register_tool(tab_id, module):
     try:
         module.register()
     except Exception as exc:  # noqa: BLE001 - shown to the user
+        if tab_id == 'RENDER':
+            raise  # Every other tab depends on it.
         import traceback
         traceback.print_exc()
         _ERRORS[tab_id] = "%s: %s" % (type(exc).__name__, exc)
@@ -198,6 +191,20 @@ def _register_optional(tab_id, module):
     _registered.append(module.unregister)
 
 
+def _register_settings(module):
+    """Register the settings classes of a tool and add its group to the
+    preferences (before Render Automation registers its preferences)."""
+    for cls in module.property_classes:
+        bpy.utils.register_class(cls)
+    annotations = render_automation.RA_AddonPreferences.__annotations__
+    annotations[module.PREFS_KEY] = PointerProperty(type=module.property_classes[-1])
+
+    def unregister():
+        for cls in reversed(module.property_classes):
+            bpy.utils.unregister_class(cls)
+    _registered.append(unregister)
+
+
 def register():
     found = _conflicts()
     if found:
@@ -207,27 +214,15 @@ def register():
 
     bpy.types.WindowManager.stbg_active_tab = EnumProperty(
         name="Tab", description="Tool shown in the sidebar", items=TABS, default='RENDER',
-        update=_redraw_sidebars)
-    bpy.utils.register_class(STBG_PT_tabs)
-    _registered.append(STBG_PT_tabs)
-
-    # Batch settings live in Render Automation's preferences (the add-on's
-    # preferences page), so they are registered first.
-    batch_render.register_properties()
-    _registered.append(batch_render.unregister_properties)
-    global_params.register_properties()
-    _registered.append(global_params.unregister_properties)
-    export_presets.register_properties()
-    _registered.append(export_presets.unregister_properties)
-    render_automation.register()
-    _registered.append(render_automation.unregister)
+        update=lambda self, context: redraw('VIEW_3D'))
+    for cls in (STBG_PT_tabs,) + common.classes:
+        bpy.utils.register_class(cls)
+        _registered.append(cls)
+    for module in SETTINGS_MODULES:
+        _register_settings(module)
     _ERRORS.clear()
-    _register_optional('MATERIAL', material_tools)
-    batch_render.register()
-    _registered.append(batch_render.unregister)
-    _register_optional('HOSE', parabola_tube_generator)
-    _register_optional('GLOBAL', global_params)
-    _register_optional('EXPORT', export_presets)
+    for tab_id, module, _classes in TOOLS:
+        _register_tool(tab_id, module)
 
 
 def unregister():
