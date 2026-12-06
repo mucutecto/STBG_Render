@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+# Zips are only published from dist/
+/*.zip
+# Working material of the presentation (the guide is docs/*.pdf)
+presentation/
