@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Reset button of the tab bar: every STBG_Render setting back to its
+default, optionally also the add-on data of the open scene."""
+
+import bpy
+from bpy.props import BoolProperty
+from bpy.types import Operator
+
+from . import batch_render, export_presets, global_params
+from . import render_automation as ra
+from .common import get_prefs, mark_prefs_dirty, reset_group
+
+
+def reset_preferences(prefs, context):
+    """Folders, tables, naming, batch list, export presets and global
+    parameters as after a fresh install."""
+    reset_group(prefs, keep=("bl_idname",))
+    ra.fill_default_pairs(prefs)
+    ra.fill_default_finish_map(prefs)
+    prefs.defaults_initialized = True
+    export_presets.add_default_preset(prefs.export)
+    prefs.export.active_preset = 0
+    try:
+        global_params.apply_theme_and_overlays(prefs.global_params, context)  # green lines
+    except Exception as exc:  # noqa: BLE001 - only cosmetic
+        print("STBG_Render: overlay colour:", exc)
+    mark_prefs_dirty(None, context)
+
+
+def clear_scene(scene):
+    """Forget the add-on data stored in the scene. Objects, materials,
+    keyframes and the hose mesh stay as they are."""
+    scene.ra_imported_models.clear()
+    scene.ra_imported_root = None
+    for key in ("ra_model_name", "ra_per_camera_models", "ra_source_scene_path",
+                "ra_collection"):
+        scene.property_unset(key)
+    for obj in scene.objects:
+        if "ra_model" in obj:
+            del obj["ra_model"]   # Otherwise 'Refresh' would list it again.
+        if obj.type == 'CAMERA':
+            obj.ra_render_model = ""
+    for key in ("stbg_mpa", "parabola_tube"):
+        group = getattr(scene, key, None)
+        if group is not None:
+            reset_group(group)
+
+
+class STBG_OT_reset_addon(Operator):
+    """Reset STBG_Render: every setting back to its default (folders, tables, presets, global parameters, batch list)"""
+    bl_idname = "stbg_render.reset_addon"
+    bl_label = "Reset STBG_Render"
+    bl_options = {'REGISTER'}
+
+    scene_data: BoolProperty(
+        name="Also clear this scene's add-on data",
+        description="Imported-model list, model name, camera models, index ranges and hose "
+                    "settings of the open scene. Objects, materials and keyframes stay",
+        default=False)
+
+    @classmethod
+    def poll(cls, context):
+        if ra.render_job_running() or batch_render.batch_running():
+            cls.poll_message_set("Wait until the render or batch has finished")
+            return False
+        if export_presets.crops_running():
+            cls.poll_message_set("Wait until the export crops are written")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=440)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text="All STBG_Render settings go back to their defaults:", icon='ERROR')
+        col = layout.column(align=True)
+        col.label(text="folders, empty pairs, finish mapping, names, batch list,")
+        col.label(text="export presets and global parameters.")
+        layout.prop(self, "scene_data")
+        layout.label(text="This cannot be undone.")
+
+    def execute(self, context):
+        prefs = get_prefs(context)
+        if prefs is None:
+            self.report({'ERROR'}, "STBG_Render preferences are not available")
+            return {'CANCELLED'}
+        reset_preferences(prefs, context)
+        message = "STBG_Render reset: all settings are back to their defaults."
+        if self.scene_data:
+            clear_scene(context.scene)
+            message += f" Add-on data of scene '{context.scene.name}' cleared."
+        ra.set_status(context, message)
+        self.report({'INFO'}, message)
+        return {'FINISHED'}
+
+
+classes = (STBG_OT_reset_addon,)

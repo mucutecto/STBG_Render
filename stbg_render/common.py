@@ -42,6 +42,22 @@ def prefs_group(name, context=None):
     return getattr(prefs, name, None) if prefs else None
 
 
+def reset_group(group, keep=()):
+    """Every property of a settings group back to its default: lists are
+    emptied, nested groups reset too, picked data-blocks cleared."""
+    for prop in group.bl_rna.properties:
+        key = prop.identifier
+        if key in ("rna_type", "name") or key in keep:
+            continue
+        if prop.type == 'COLLECTION':
+            getattr(group, key).clear()
+        elif prop.type == 'POINTER' and isinstance(getattr(group, key),
+                                                   bpy.types.PropertyGroup):
+            reset_group(getattr(group, key))
+        elif not prop.is_readonly:
+            group.property_unset(key)
+
+
 def mark_prefs_dirty(_self=None, context=None):
     """Flag the preferences as changed so auto-save stores them. Also usable
     directly as a property update callback."""

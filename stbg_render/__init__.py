@@ -15,7 +15,8 @@ follow the work order:
   * Export   - preset folders (Original PNG + centre crops as JPG) written
                after every render                     (export_presets)
 
-Helpers shared by all tabs are in common.py. This file registers the tools,
+Helpers shared by all tabs are in common.py; the Reset button of the tab
+bar (every setting back to its default) is in reset.py. This file registers the tools,
 moves their panels into the STBG_Render category and shows the panels of
 the active tab.
 
@@ -26,7 +27,7 @@ Blender 4.2+ Extensions (see build.py).
 bl_info = {
     "name": "STBG_Render",
     "author": "STBG",
-    "version": (1, 4, 5),
+    "version": (1, 4, 6),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
     "description": "Render Automation, Material tools, Schlauch (hose), Batch Render, "
@@ -40,7 +41,7 @@ if "bpy" in locals():
     # the older version did not have is simply imported below.
     import importlib
     for _name in ("common", "render_automation", "batch_render", "material_tools",
-                  "global_params", "export_presets", "parabola_tube_generator"):
+                  "global_params", "export_presets", "parabola_tube_generator", "reset"):
         if _name in globals():
             importlib.reload(globals()[_name])
 
@@ -50,6 +51,7 @@ from bpy.types import Panel  # noqa: E402
 
 from . import common, parabola_tube_generator, render_automation  # noqa: E402
 from . import batch_render, export_presets, global_params, material_tools  # noqa: E402
+from . import reset  # noqa: E402
 from .common import CATEGORY, draw_wrapped, redraw  # noqa: E402
 from .parabola_tube_generator import ui as ptg_ui  # noqa: E402
 
@@ -113,6 +115,9 @@ class STBG_PT_tabs(Panel):
                 # The narrow grid shows "Global"; the panel keeps the full name.
                 text = "Global" if (item[0] == 'GLOBAL' and width < 400) else item[1]
                 row.prop_enum(wm, "stbg_active_tab", item[0], text=text)
+        # Reset the add-on, at the end of the Global / Export row (it asks first).
+        row.operator(reset.STBG_OT_reset_addon.bl_idname,
+                     text="Reset" if width >= 400 else "", icon='LOOP_BACK')
 
 
 def _tab_poll(tab_id, original_poll=None):
@@ -215,7 +220,7 @@ def register():
     bpy.types.WindowManager.stbg_active_tab = EnumProperty(
         name="Tab", description="Tool shown in the sidebar", items=TABS, default='RENDER',
         update=lambda self, context: redraw('VIEW_3D'))
-    for cls in (STBG_PT_tabs,) + common.classes:
+    for cls in (STBG_PT_tabs,) + common.classes + reset.classes:
         bpy.utils.register_class(cls)
         _registered.append(cls)
     for module in SETTINGS_MODULES:

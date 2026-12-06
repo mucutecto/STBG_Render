@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "stbg_render"
-version = "1.4.5"
+version = "1.4.6"
 name = "STBG_Render"
 tagline = "Render, materials, hose, batch, global parameters and export"
 maintainer = "STBG"
