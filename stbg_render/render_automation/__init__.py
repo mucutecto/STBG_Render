@@ -778,6 +778,17 @@ def _section(layout, title, icon):
     return box
 
 
+# Settings of the preferences page (draw_preferences). The Reset button of the
+# sidebar keeps them; they change only there.
+PREFERENCES_PAGE_KEYS = (
+    "finish_material", "index_source", "finish_map", "finish_map_index",
+    "finish_map_version", "empty_pairs", "empty_pairs_index",
+    "name_prefix", "name_suffix", "overwrite", "auto_naming",
+    "scene_folder", "model_folder", "output_folder", "save_folder",
+    "defaults_initialized",
+)
+
+
 def draw_preferences(prefs, context, layout):
     """Preferences > Add-ons > STBG_Render: the tables and names that stay the
     same in every file."""

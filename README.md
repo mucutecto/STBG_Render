@@ -17,7 +17,7 @@ The **STBG_Render Settings** switch above the tabs (new in 1.5.1) decides who se
 - **On** (default): the Global Parameters are written into the open scene and applied on every Save Scene As, the safe-area lines are green, and Ctrl+F12 / Render Animation save the frames with the automatic names.
 - **Off**: the same settings of the open scene go back to the values of a new Blender scene (1920 × 1080, PNG 8 bit, AgX, 72 ppi, standard safe areas, hidden in the camera, black lines). Ctrl+F12 is Blender's own again and Save Scene As no longer changes the scene. The tools in the tabs still work when you use them.
 
-The **Reset** button at the end of the Global / Export row puts every add-on setting back to its default (folders, tables, names, batch list, export presets, global parameters). It asks first; an option also clears the add-on data of the open scene, including the GMRep lists. Objects, materials and keyframes are never touched.
+The **Reset** button at the end of the Global / Export row puts the settings you change in the sidebar back to their defaults: source and import options, batch list, export presets, global parameters and the settings switch. The settings in *Preferences › Add-ons › STBG_Render* (finish mapping, empty pairs, file names, folders) are kept; their own ↺ buttons restore the default tables. It asks first; an option also clears the add-on data of the open scene, including the GMRep lists. Objects, materials and keyframes are never touched.
 
 ## Install
 

@@ -30,7 +30,7 @@ Blender 4.2+ Extensions (see build.py).
 bl_info = {
     "name": "STBG_Render",
     "author": "STBG",
-    "version": (1, 6, 0),
+    "version": (1, 6, 1),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
     "description": "Render Automation, Material tools, Schlauch (hose), Batch Render, "

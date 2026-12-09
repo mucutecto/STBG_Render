@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Reset button of the tab bar: every STBG_Render setting back to its
-default, optionally also the add-on data of the open scene."""
+"""Reset button of the tab bar: the settings changed while working in the
+sidebar go back to their defaults, optionally also the add-on data of the
+open scene. The settings of the preferences page (finish mapping, empty
+pairs, file names, folders) are kept: they change only there."""
 
 import bpy
 from bpy.props import BoolProperty
@@ -12,12 +14,10 @@ from .common import get_prefs, mark_prefs_dirty, reset_group
 
 
 def reset_preferences(prefs, context):
-    """Folders, tables, naming, batch list, export presets and global
-    parameters as after a fresh install."""
-    reset_group(prefs, keep=("bl_idname",))
-    ra.fill_default_pairs(prefs)
-    ra.fill_default_finish_map(prefs)
-    prefs.defaults_initialized = True
+    """Sidebar settings (source, import options, batch list, export presets,
+    global parameters, settings switch) as after a fresh install. The
+    preferences page is kept (ra.PREFERENCES_PAGE_KEYS)."""
+    reset_group(prefs, keep=("bl_idname",) + ra.PREFERENCES_PAGE_KEYS)
     export_presets.add_default_preset(prefs.export)
     prefs.export.active_preset = 0
     try:
@@ -49,7 +49,7 @@ def clear_scene(scene):
 
 
 class STBG_OT_reset_addon(Operator):
-    """Reset STBG_Render: every setting back to its default (folders, tables, presets, global parameters, batch list)"""
+    """Reset STBG_Render: the sidebar settings back to their defaults (batch list, export presets, global parameters). Finish mapping, empty pairs, names and folders in the Preferences are kept"""
     bl_idname = "stbg_render.reset_addon"
     bl_label = "Reset STBG_Render"
     bl_options = {'REGISTER'}
@@ -75,14 +75,16 @@ class STBG_OT_reset_addon(Operator):
         return True
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self, width=440)
+        return context.window_manager.invoke_props_dialog(self, width=520)
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="All STBG_Render settings go back to their defaults:", icon='ERROR')
+        layout.label(text="The sidebar settings go back to their defaults:", icon='ERROR')
         col = layout.column(align=True)
-        col.label(text="folders, empty pairs, finish mapping, names, batch list,")
-        col.label(text="export presets and global parameters.")
+        col.label(text="source and import options, batch list, export presets,")
+        col.label(text="global parameters and the settings switch.")
+        layout.label(text="Kept: finish mapping, empty pairs, names and folders "
+                          "(Preferences).", icon='CHECKMARK')
         layout.prop(self, "scene_data")
         layout.label(text="This cannot be undone.")
 
@@ -92,7 +94,8 @@ class STBG_OT_reset_addon(Operator):
             self.report({'ERROR'}, "STBG_Render preferences are not available")
             return {'CANCELLED'}
         reset_preferences(prefs, context)
-        message = "STBG_Render reset: all settings are back to their defaults."
+        message = ("STBG_Render reset: the sidebar settings are back to their defaults; "
+                   "the preferences (finish mapping, pairs, names, folders) are kept.")
         if self.scene_data:
             clear_scene(context.scene)
             message += f" Add-on data of scene '{context.scene.name}' cleared."
