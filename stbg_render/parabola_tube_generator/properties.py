@@ -1,7 +1,7 @@
 """Scene settings (bpy.types.Scene.parabola_tube)."""
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
+from bpy.props import StringProperty, BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 
 from . import core, handlers
@@ -120,8 +120,14 @@ class PTG_Settings(PropertyGroup):
         default=False, update=_on_change,
     )
     use_default_material: BoolProperty(
-        name="Default material", description="Assign 'Parabola_Default'",
+        name="Material", description="Assign a material to the tube",
         default=True, update=_on_change,
+    )
+    material_name: StringProperty(
+        name="Hose Material",
+        description="Material of the scene given to the tube (the Steinberg base "
+                    "material). If it is not in the scene, 'Parabola_Default' is used",
+        default="Steinberg_Flat", update=_on_change,
     )
     use_checker: BoolProperty(
         name="Checker texture", description="Connect a checker to verify the UVs",

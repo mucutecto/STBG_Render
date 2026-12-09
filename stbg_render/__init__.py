@@ -1,27 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""STBG_Render: one Sidebar tab ("STBG_Render") with a tab switcher. The tabs
-follow the work order:
+"""STBG_Render: one Sidebar tab ("STBG_Render") with three tabs in the
+order of the work (1.7):
 
-  * Render   - import models at paired empties (reusing the scene's
-               materials), save [Set_]{model}_Szene.blend, render with
-               automatic output names                 (render_automation/)
-  * Material - UV rotation and Material Pass Index animation (material_tools)
-  * Schlauch - shower hose / parabola tube between S_01 and S_02
-                                                      (parabola_tube_generator/)
-  * Batch    - render a list of .blend files in background Blender processes
-                                                      (batch_render, batch_worker)
-  * GMRep    - replace materials in many .blend files at once with materials
-               from a library .blend file             (gmrep)
-  * Global Parameters - output, colour management and camera safe areas,
-               applied when the _Szene file is saved  (global_params)
-  * Export   - preset folders (Original PNG + centre crops as JPG) written
-               after every render                     (export_presets)
+  * Prepare  - one scene file, top to bottom:
+               01 Scene, 02 Import (render_automation/), 03 Materials (GMRep in
+               this file), 04 Finish (Pass Index animation, UV rotation,
+               material_tools), 05 Cameras, 06 Hose (parabola_tube_generator/),
+               07 Output, 08 Save, then Save & close (empty file).
+  * Batch    - in the empty file: 01 Scenes, 02 Images (export_presets),
+               03 Frames, 04 Materials in files (gmrep), Render
+               (batch_render, batch_worker).
+  * Settings - Global Parameters (global_params), preferences, Reset.
 
-Helpers shared by all tabs are in common.py; the Reset button of the tab
-bar (every setting back to its default) is in reset.py; the switch above the
-tabs (STBG_Render settings on, or Blender's defaults) is in master_switch.py. This file registers the tools,
-moves their panels into the STBG_Render category and shows the panels of
-the active tab.
+workflow.py holds the new step panels, the value + tick of each step header
+and Save & close; STEPS below turns the panels of the tools into the
+numbered steps. Helpers shared by all tabs are in common.py; Reset is in
+reset.py; the switch above the tabs (STBG_Render settings on, or Blender's
+defaults) is in master_switch.py.
 
 Packaging: ``bl_info`` for the legacy installer, ``blender_manifest.toml`` for
 Blender 4.2+ Extensions (see build.py).
@@ -30,12 +25,12 @@ Blender 4.2+ Extensions (see build.py).
 bl_info = {
     "name": "STBG_Render",
     "author": "STBG",
-    "version": (1, 6, 1),
+    "version": (1, 7, 1),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
-    "description": "Render Automation, Material tools, Schlauch (hose), Batch Render, "
-                   "GMRep material replacement, Global Parameters and Export presets, "
-                   "separated by tabs",
+    "description": "Product scenes in work order: Prepare (scene, import, materials, "
+                   "finish, cameras, hose, output, save), Batch render with export "
+                   "presets, Settings",
     "category": "Render",
 }
 
@@ -46,7 +41,7 @@ if "bpy" in locals():
     import importlib
     for _name in ("common", "render_automation", "batch_render", "material_tools",
                   "global_params", "export_presets", "parabola_tube_generator", "gmrep",
-                  "master_switch", "reset"):
+                  "master_switch", "reset", "workflow"):
         if _name in globals():
             importlib.reload(globals()[_name])
 
@@ -56,25 +51,16 @@ from bpy.types import Panel  # noqa: E402
 
 from . import common, parabola_tube_generator, render_automation  # noqa: E402
 from . import batch_render, export_presets, global_params, material_tools  # noqa: E402
-from . import gmrep, master_switch, reset  # noqa: E402
+from . import gmrep, master_switch, reset, workflow  # noqa: E402
 from .common import CATEGORY, draw_wrapped, redraw  # noqa: E402
 from .parabola_tube_generator import ui as ptg_ui  # noqa: E402
 
 TABS = (
-    ('RENDER', "Render", "Render Automation: import models, save scenes, render",
-     'RENDER_STILL', 0),
-    ('MATERIAL', "Material", "UV rotation and Material Index animation",
-     'MATERIAL', 3),
-    ('HOSE', "Schlauch", "Hose (Parabola Tube Generator): shower hose / tube between "
-     "S_01 and S_02", 'CURVE_BEZCURVE', 1),
-    ('BATCH', "Batch", "Batch Render: render several .blend files in the background",
-     'RENDER_ANIMATION', 2),
-    ('GMREP', "GMRep", "GMRep (Global Material Replacer): replace materials in many "
-     ".blend files at once with materials from a library file", 'NODE_MATERIAL', 6),
-    ('GLOBAL', "Global Parameters", "Output, colour management and camera safe areas "
-     "for every _Szene file", 'PREFERENCES', 4),
-    ('EXPORT', "Export", "Export presets: the folders and crops written after every "
-     "rendered frame", 'FILE_FOLDER', 5),
+    ('PREPARE', "Prepare", "Prepare one scene file: scene, import, materials, finish, "
+     "cameras, hose, output, save", 'SCENE_DATA', 0),
+    ('BATCH', "Batch", "In an empty file: render every prepared scene, export the "
+     "images, replace materials in many files", 'RENDER_ANIMATION', 2),
+    ('SETTINGS', "Settings", "Global Parameters, preferences and Reset", 'PREFERENCES', 4),
 )
 
 # Add-ons that must not run at the same time (same operators, panels and
@@ -99,12 +85,11 @@ class STBG_PT_tabs(Panel):
         wm = context.window_manager
         master_switch.draw(self.layout, context)
         self._draw_tabs(context, wm)
-        error = _ERRORS.get(wm.stbg_active_tab)
-        if error:
+        for error in _ERRORS.get(wm.stbg_active_tab, ()):
             # A tool that failed to load says why instead of an empty tab.
             box = self.layout.box()
             box.alert = True
-            box.label(text="This tool could not be loaded:", icon='ERROR')
+            box.label(text="A tool could not be loaded:", icon='ERROR')
             draw_wrapped(box, str(error).splitlines()[0])
             draw_wrapped(
                 box, "Restart Blender. If it remains, the details are in "
@@ -112,27 +97,13 @@ class STBG_PT_tabs(Panel):
 
     def _draw_tabs(self, context, wm):
         width = context.region.width / max(0.5, context.preferences.system.ui_scale)
-        # The five tools in work order: one row (wide sidebar), 3 + 2 or
-        # 2 + 2 + 1 (narrow), so names are not cut off; Global Parameters and
-        # Export below.
-        tools = TABS[0:5]
-        if width >= 520:
-            rows = (tools,)
-        elif width >= 330:
-            rows = (tools[0:3], tools[3:5])
-        else:
-            rows = (tools[0:2], tools[2:4], tools[4:5])
-        col = self.layout.column(align=True)
-        for items in rows + (TABS[5:7],):
-            row = col.row(align=True)
-            row.scale_y = 1.3
-            for item in items:
-                # The narrow grid shows "Global"; the panel keeps the full name.
-                text = "Global" if (item[0] == 'GLOBAL' and width < 400) else item[1]
-                row.prop_enum(wm, "stbg_active_tab", item[0], text=text)
-        # Reset the add-on, at the end of the Global / Export row (it asks first).
-        row.operator(reset.STBG_OT_reset_addon.bl_idname,
-                     text="Reset" if width >= 400 else "", icon='LOOP_BACK')
+        row = self.layout.row(align=True)
+        row.scale_y = 1.4
+        for item in TABS:
+            row.prop_enum(wm, "stbg_active_tab", item[0],
+                          text=item[1] if width >= 260 else "")
+        sub = row.row(align=True)
+        sub.operator(reset.STBG_OT_reset_addon.bl_idname, text="", icon='LOOP_BACK')
 
 
 def _tab_poll(tab_id, original_poll=None):
@@ -157,28 +128,79 @@ def _adopt_panels(classes, tab_id):
         original = cls.__dict__.get("poll")
         original = original.__get__(None, cls) if original else None
         cls.poll = _tab_poll(tab_id, original)
-        cls.bl_order = 1
+        cls.bl_order = max(1, cls.__dict__.get("bl_order", 1))
 
 
 # Tools in registration order: (tab, module, panel classes). Render comes
-# first because the others use its preferences and hooks; a tool that fails
-# to load leaves the rest working and shows why in its tab.
+# first because the others use its preferences and hooks; workflow before
+# Material (its 04 Finish panel is their parent). A tool that fails to load
+# leaves the rest working and shows why in its tab.
 TOOLS = (
-    ('RENDER', render_automation, render_automation.classes),
-    ('MATERIAL', material_tools, material_tools.classes),
+    ('PREPARE', render_automation, render_automation.classes),
+    ('SETTINGS', workflow, workflow.classes),
+    ('PREPARE', material_tools, material_tools.classes),
     ('BATCH', batch_render, batch_render.classes),
-    ('GMREP', gmrep, gmrep.classes),
-    ('HOSE', parabola_tube_generator, ptg_ui.classes),
-    ('GLOBAL', global_params, global_params.classes),
-    ('EXPORT', export_presets, export_presets.classes),
+    ('BATCH', gmrep, gmrep.classes),
+    ('PREPARE', parabola_tube_generator, ptg_ui.classes),
+    ('SETTINGS', global_params, global_params.classes),
+    ('BATCH', export_presets, export_presets.classes),
 )
 
 # Tools whose settings are a group in the add-on preferences
 # (prefs.batch, prefs.global_params, prefs.export).
 SETTINGS_MODULES = (batch_render, global_params, export_presets)
 
+# The work order: panel -> (parent, label, order, closed). The panels of the
+# tools become the numbered steps of Prepare and Batch (workflow.py).
+_RA, _MT, _GM, _EX = render_automation, material_tools, gmrep, export_presets
+STEPS = {
+    _RA.RA_PT_main: (None, "Prepare  ·  scene file", 1, False),
+    _RA.RA_PT_source: ("RA_PT_main", "01   Scene", 1, False),
+    _RA.RA_PT_model: ("RA_PT_main", "02   Import", 2, True),
+    _MT.STBG_PT_mpa_materials: ("STBG_PT_prep_finish", "Index Materials", 1, False),
+    _MT.STBG_PT_mpa_ranges: ("STBG_PT_prep_finish", "Frame Ranges", 2, False),
+    _MT.STBG_PT_mpa_keys: ("STBG_PT_prep_finish", "Build Animation", 3, False),
+    _MT.STBG_PT_uv: ("STBG_PT_prep_finish", "UV Rotation", 4, True),
+    _RA.RA_PT_cameras: ("RA_PT_main", "05   Cameras", 5, True),
+    ptg_ui.PTG_PT_main: ("RA_PT_main", "06   Hose", 6, True),
+    _RA.RA_PT_output: ("RA_PT_main", "07   Output", 7, True),
+    _RA.RA_PT_save: ("RA_PT_main", "08   Save", 8, True),
+    _RA.RA_PT_render: ("RA_PT_main", "Test Render", 10, True),
+    _EX.STBG_PT_export: ("STBG_PT_batch", "02   Images", 2, True),
+    _EX.STBG_PT_export_presets: ("STBG_PT_export", "Preset", 1, False),
+    _EX.STBG_PT_export_folders: ("STBG_PT_export", "Folders", 2, False),
+    _EX.STBG_PT_export_result: ("STBG_PT_export", "Result", 3, False),
+    _GM.STBG_PT_gmrep_main: ("STBG_PT_batch", "04   Materials in files", 4, True),
+}
+# Panels whose content moved elsewhere (drawn by workflow.STBG_PT_prep_finish,
+# or only an introduction): kept registered, never shown.
+HIDDEN = (_RA.RA_PT_finish, _MT.STBG_PT_material)
+
+
+def _apply_steps():
+    for cls, (parent, label, order, closed) in STEPS.items():
+        cls.bl_label = label
+        cls.bl_order = order
+        if parent:
+            cls.bl_parent_id = parent
+        options = set(getattr(cls, "bl_options", set())) - {'DEFAULT_CLOSED'}
+        cls.bl_options = options | ({'DEFAULT_CLOSED'} if closed else set())
+    for name, func in workflow.STEP_VALUES.items():
+        for _tab, _module, classes in TOOLS:
+            for cls in classes:
+                if getattr(cls, "__name__", "") == name:
+                    cls.draw_header_preset = workflow.header_value(func)
+
+
+def _never(cls, context):
+    return False
+
+
+_apply_steps()
 for _tab, _module, _classes in TOOLS:
     _adopt_panels(_classes, _tab)
+for _cls in HIDDEN:
+    _cls.poll = classmethod(_never)
 
 
 # ---------------------------------------------------------------------------
@@ -192,18 +214,18 @@ def _conflicts():
 
 
 _registered = []   # unregister callables, undone in reverse order
-_ERRORS = {}       # tab id -> message of a tool that failed to register
+_ERRORS = {}       # tab id -> messages of tools that failed to register
 
 
 def _register_tool(tab_id, module):
     try:
         module.register()
     except Exception as exc:  # noqa: BLE001 - shown to the user
-        if tab_id == 'RENDER':
-            raise  # Every other tab depends on it.
+        if module is render_automation:
+            raise  # Every other tool depends on it.
         import traceback
         traceback.print_exc()
-        _ERRORS[tab_id] = "%s: %s" % (type(exc).__name__, exc)
+        _ERRORS.setdefault(tab_id, []).append("%s: %s" % (type(exc).__name__, exc))
         try:
             module.unregister()
         except Exception:  # noqa: BLE001 - partial registration
@@ -234,7 +256,7 @@ def register():
             "then enable this one." % ", ".join(found))
 
     bpy.types.WindowManager.stbg_active_tab = EnumProperty(
-        name="Tab", description="Tool shown in the sidebar", items=TABS, default='RENDER',
+        name="Tab", description="Tool shown in the sidebar", items=TABS, default='PREPARE',
         update=lambda self, context: redraw('VIEW_3D'))
     for cls in (STBG_PT_tabs,) + common.classes + reset.classes:
         bpy.utils.register_class(cls)

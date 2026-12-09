@@ -1,23 +1,39 @@
 # STBG_Render
 
-A Blender add-on for product renders. It handles the whole job from an empty scene to named, cropped image files, in one sidebar tab (**3D Viewport › N › STBG_Render**):
+A Blender add-on for product renders. It handles the whole job from an empty scene to named, cropped image files, in one sidebar tab (**3D Viewport › N › STBG_Render**). Since 1.7 its three tabs follow the order of the work: prepare each scene in its own file, then render them all from an empty file.
 
-| Tab | What it does |
+**Prepare** (in the scene file, top to bottom; every step shows its value and a ✓ when done):
+
+| Step | What it does |
 |---|---|
-| **Render** | Imports models onto their paired empties and reuses the scene's materials. Reads the finish, saves `[Set_]{model}_Szene.blend` and renders with automatic file names. |
-| **Material** | Rotates UVs by 90° and animates the finish (Material Pass Index) per frame range. |
-| **Schlauch** | Builds the shower hose (parabola tube) between the empties `S_01` and `S_02`. |
-| **Batch** | Renders a list of saved scene files in background Blender processes. |
-| **GMRep** | Replaces materials in many `.blend` files at once with materials from a library file. Materials with the same name in several files are one row; each file gets a backup in `_gmrep_backup`, is changed in a background Blender and saved. |
-| **Global Parameters** | Sets 4550 × 4550 px, PNG 16 bit, 15 % compression, 300 ppi, ACES 2.0 / Look None and green camera safe areas. These are applied every time the scene is saved. |
-| **Export** | Writes every render into preset folders: `Original` (PNG) plus centre crops as 300 ppi JPGs. The crops are `Steinberg` 3550², `2500x2500 Reuter` 2500² (`_st` → `_m`) and `2665x3550 Hochkante`. |
+| **01 Scene** | Opens the base scene, or works in the open one. |
+| **02 Import** | Imports models onto their paired empties and reuses the scene's materials. |
+| **03 Materials** | Replaces materials of the open file with materials from a library file (Auto-Match also maps `Name.001` to `Name`). Ctrl+Z undoes it. |
+| **04 Finish** | Shows the finish of the current frame, animates the Material Pass Index per frame range and rotates UVs by 90°. |
+| **05 Cameras** | Chooses which imported model each camera renders. When it is on, the number after `_st` counts the cameras of each model: the first camera of a model gives `st1`, the next camera of the same model `st2`. |
+| **06 Hose** | Builds the shower hose (parabola tube) between the empties `S_01` and `S_02` and gives it `Steinberg_Flat` (any material of the scene can be picked; without it `Parabola_Default` is used). |
+| **07 Output** | The folder of the renders and the next file name. |
+| **08 Save** | Saves `[Set_]{model}_Szene.blend`. **Save & Close** saves, then opens an empty file and shows Batch. |
+| Test Render | Renders the current frame or the frame range with the automatic names. |
+
+**Batch** (in an empty file):
+
+| Step | What it does |
+|---|---|
+| **01 Scenes** | The list of saved scene files (folder or single files). |
+| **02 Images** | Writes every render into preset folders: `Original` (PNG) plus centre crops as JPGs. The crops are `Steinberg` 3550², `2500x2500 Reuter` 2500² (`_st` → `_m`) and `2665x3550 Hochkante`. |
+| **03 Frames** | Frame range or current frame, and what happens with files without a model. |
+| **04 Materials in files** | GMRep: replaces materials in many `.blend` files at once. Materials with the same name in several files are one row; each file gets a backup in `_gmrep_backup`, is changed in a background Blender and saved. |
+| **Render N Scenes** | Renders the list in background Blender processes. |
+
+**Settings**: Global Parameters (4550 × 4550 px, PNG 16 bit, 15 % compression, 300 ppi, ACES 2.0 / Look None and green camera safe areas, applied every time the scene is saved), the add-on preferences and Reset.
 
 The **STBG_Render Settings** switch above the tabs (new in 1.5.1) decides who sets up Blender:
 
 - **On** (default): the Global Parameters are written into the open scene and applied on every Save Scene As, the safe-area lines are green, and Ctrl+F12 / Render Animation save the frames with the automatic names.
 - **Off**: the same settings of the open scene go back to the values of a new Blender scene (1920 × 1080, PNG 8 bit, AgX, 72 ppi, standard safe areas, hidden in the camera, black lines). Ctrl+F12 is Blender's own again and Save Scene As no longer changes the scene. The tools in the tabs still work when you use them.
 
-The **Reset** button at the end of the Global / Export row puts the settings you change in the sidebar back to their defaults: source and import options, batch list, export presets, global parameters and the settings switch. The settings in *Preferences › Add-ons › STBG_Render* (finish mapping, empty pairs, file names, folders) are kept; their own ↺ buttons restore the default tables. It asks first; an option also clears the add-on data of the open scene, including the GMRep lists. Objects, materials and keyframes are never touched.
+The **Reset** button (↺ at the end of the tab row) puts the settings you change in the sidebar back to their defaults: source and import options, batch list, export presets, global parameters and the settings switch. The settings in *Preferences › Add-ons › STBG_Render* (finish mapping, empty pairs, file names, folders) are kept; their own ↺ buttons restore the default tables. It asks first; an option also clears the add-on data of the open scene, including the GMRep lists. Objects, materials and keyframes are never touched.
 
 ## Install
 
@@ -32,7 +48,7 @@ Before installing, turn off the stand-alone *Render Automation* and *Parabola Tu
 
 ### Settings in the add-on preferences (1.6)
 
-*Preferences › Add-ons › STBG_Render* holds the settings that are the same in every file. Edit them there; with Auto-Save Preferences on they are stored at once, otherwise press **Save Preferences**. The ⚙ buttons in the Render tab open this page.
+*Preferences › Add-ons › STBG_Render* holds the settings that are the same in every file. Edit them there; with Auto-Save Preferences on they are stored at once, otherwise press **Save Preferences**. The ⚙ buttons in Prepare and Settings › Open Preferences open this page.
 
 - **Finish Mapping**: material index › finish › file name suffix. **Add Finish** adds a row with the next index; type its name and suffix. The list has no limit.
 - **Empty Pairs**: `_B` › `_T`

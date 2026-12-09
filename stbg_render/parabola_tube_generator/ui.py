@@ -4,7 +4,7 @@ import bpy
 from bpy.types import Panel
 
 from ..common import SidebarPanel, draw_wrapped
-from . import compat, core
+from . import compat, core, material
 from . import parabola_math as pm
 
 ICONS = {'ERROR': 'ERROR', 'WARNING': 'ERROR', 'INFO': 'INFO'}
@@ -99,7 +99,14 @@ class PTG_PT_main(SidebarPanel, Panel):
         row.prop(props, "sides")
         box.prop(props, "caps")
         box.prop(props, "normalize_uv")
-        box.prop(props, "use_default_material")
+        row = box.row(align=True)
+        row.prop(props, "use_default_material", text="")
+        sub = row.row(align=True)
+        sub.enabled = props.use_default_material
+        sub.prop_search(props, "material_name", bpy.data, "materials", text="")
+        if props.use_default_material and not props.use_checker and                 material.find_scene_material(props.material_name) is None:
+            _wrapped(box, "'%s' is not in this file: 'Parabola_Default' is used."
+                     % props.material_name, 'INFO')
         sub = box.column()
         sub.enabled = props.use_default_material
         row = sub.row(align=True)

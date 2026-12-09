@@ -118,6 +118,18 @@ def ensure_material(use_checker=False, checker_scale=20.0):
     return mat, warnings
 
 
+def find_scene_material(name):
+    """The material 'name' of this file, else one whose name starts with it
+    ('Steinberg_Flat.001'), else None."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = next((m for m in bpy.data.materials if m.name.startswith(name)), None)
+    return mat
+
+
 def assign_material(obj, mat):
     """Put ``mat`` in the first material slot of the object's mesh."""
     mats = obj.data.materials

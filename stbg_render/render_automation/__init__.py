@@ -507,6 +507,30 @@ def model_for_camera(scene, camera):
     return entry.name, entry.root, None
 
 
+def camera_number(scene, camera, model):
+    """Return the camera number written into the file name ({camera}).
+
+    'Model per camera' off: the camera name, as before.
+    'Model per camera' on: the cameras are counted per model, in the order of
+    '05 Cameras' (natural sort of the camera names). The first camera of a
+    model gives 1, the second camera of the same model 2, and so on.
+    Example: 1 -> A, 2 -> B, 3 -> B gives A_st1, B_st1, B_st2.
+    """
+    if camera is None or not getattr(scene, "ra_per_camera_models", False):
+        return camera.name if camera is not None else ""
+    cameras = sorted((o for o in scene.objects if o.type == 'CAMERA'),
+                     key=lambda o: natural_key(o.name))
+    number = 0
+    for cam in cameras:
+        cam_model, _root, err = model_for_camera(scene, cam)
+        if err or cam_model != model:
+            continue
+        number += 1
+        if cam == camera:
+            return str(number)
+    return camera.name
+
+
 def resolve_frame_output(scene, prefs, frame):
     """Collect everything needed to name the render of one frame.
 
@@ -552,7 +576,8 @@ def resolve_frame_output(scene, prefs, frame):
         "finish": finish,
         "dir": out_dir,
         "model": model,
-        "name": build_file_name(prefs, model, finish, camera.name),
+        "name": build_file_name(prefs, model, finish,
+                                camera_number(scene, camera, model)),
     }, None
 
 
@@ -1990,6 +2015,11 @@ class RA_PT_cameras(SidebarPanel, Panel):
             split.label(text=cam.name, icon='DOT' if cam == active else 'BLANK1')
             split.prop_search(cam, "ra_render_model", scene, "ra_imported_models",
                               text="")
+            cam_model, _r, cam_err = model_for_camera(scene, cam)
+            if not cam_err:
+                # The number written after the prefix, counted per model.
+                prefix = getattr(get_prefs(context), "name_prefix", "")
+                row.label(text=f"{prefix}{camera_number(scene, cam, cam_model)}")
             assigned = cam.ra_render_model.strip()
             if (assigned and models.get(assigned) is None) or \
                     (not assigned and len(models) > 1):

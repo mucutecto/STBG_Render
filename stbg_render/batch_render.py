@@ -392,8 +392,8 @@ class STBG_OT_batch_start(Operator):
         batch = prefs.batch
         settings = _ra_settings(prefs)
         if not settings["output_folder"] and batch.fallback != 'FILE_SETTINGS':
-            return ra.fail(self, context, "Set the output folder in the Render tab "
-                                          "(04 Output) first.")
+            return ra.fail(self, context, "Set the output folder in Prepare > "
+                                          "07 Output first.")
         paths = [item.filepath for item in batch.items if item.use]
         current = bpy.data.filepath
         if current and bpy.data.is_dirty and any(ra.same_path(p, current) for p in paths):
@@ -453,20 +453,36 @@ class STBG_UL_batch(UIList):
 
 class STBG_PT_batch(SidebarPanel, Panel):
     bl_idname = "STBG_PT_batch"
-    bl_label = "Batch Render"
+    bl_label = "Batch · empty file"
 
     def draw(self, context):
         layout = self.layout
-        prefs = ra.get_prefs(context)
         batch = get_batch(context)
         if batch is None:
             layout.label(text="Add-on preferences are not available.", icon='ERROR')
             return
-        running = batch_running()
+        count = sum(1 for item in batch.items if item.use)
+        state = "Rendering" if batch_running() else "Ready"
+        layout.label(text="%s  ·  %d scene(s)" % (state, count),
+                     icon='RENDER_ANIMATION' if batch_running() else 'DOT')
+        if bpy.data.is_dirty or bpy.data.filepath:
+            ui_note(layout, "Tip: render from an empty file (File > New), so "
+                            "Blender has its memory for the background renders.")
 
-        # ---- Files ------------------------------------------------------------
+
+class STBG_PT_batch_scenes(SidebarPanel, Panel):
+    bl_idname = "STBG_PT_batch_scenes"
+    bl_label = "01   Scenes"
+    bl_parent_id = "STBG_PT_batch"
+    bl_order = 1
+
+    def draw(self, context):
+        layout = self.layout
+        batch = get_batch(context)
+        if batch is None:
+            return
         col = layout.column()
-        col.enabled = not running
+        col.enabled = not batch_running()
         ui_field(col, batch, "folder", "Folder")
         row = col.row(align=True)
         row.prop(batch, "pattern", text="")
@@ -490,15 +506,27 @@ class STBG_PT_batch(SidebarPanel, Panel):
                 draw_wrapped(box, item.message,
                                 icon=STATUS_ICONS.get(item.status, 'NONE'), width=46)
 
-        # ---- Options ----------------------------------------------------------
+
+class STBG_PT_batch_frames(SidebarPanel, Panel):
+    bl_idname = "STBG_PT_batch_frames"
+    bl_label = "03   Frames"
+    bl_parent_id = "STBG_PT_batch"
+    bl_order = 3
+
+    def draw(self, context):
+        layout = self.layout
+        prefs = ra.get_prefs(context)
+        batch = get_batch(context)
+        if batch is None:
+            return
         col = layout.column()
-        col.enabled = not running
+        col.enabled = not batch_running()
         col.row().prop(batch, "frames", expand=True)
         ui_field(col, batch, "fallback", "Files without Render Automation model")
 
         out_dir = ra.abs_dir(prefs.output_folder)
         box = layout.box()
-        box.label(text="Output (Render tab > 04 Output)")
+        box.label(text="Output (Prepare > 07 Output)")
         if out_dir:
             row = box.row(align=True)
             row.label(text=out_dir)
@@ -509,18 +537,30 @@ class STBG_PT_batch(SidebarPanel, Panel):
         else:
             ui_note(box, "No output folder set.", icon='ERROR')
 
-        # ---- Run --------------------------------------------------------------
-        if running:
+
+class STBG_PT_batch_run(SidebarPanel, Panel):
+    bl_idname = "STBG_PT_batch_run"
+    bl_label = "Render"
+    bl_parent_id = "STBG_PT_batch"
+    bl_options = {'HIDE_HEADER'}
+    bl_order = 9
+
+    def draw(self, context):
+        layout = self.layout
+        batch = get_batch(context)
+        if batch is None:
+            return
+        if batch_running():
             total = _RUN.get("total", 0) or 1
             done = total - len(_RUN.get("queue", [])) - (1 if _RUN.get("proc") else 0)
             layout.progress(factor=done / total, type='BAR',
                             text="File %d of %d" % (min(done + 1, total), total))
             ui_action(layout, STBG_OT_batch_cancel.bl_idname, "Cancel Batch",
-                         icon='CANCEL')
+                         icon='CANCEL', big=True)
         else:
             count = sum(1 for item in batch.items if item.use)
             ui_action(layout, STBG_OT_batch_start.bl_idname,
-                         "Render %d File(s)" % count, icon='RENDER_ANIMATION',
+                         "Render %d Scene(s)" % count, icon='RENDER_ANIMATION',
                          enabled=count > 0, big=True)
             ui_note(layout, "Each file renders in a background Blender. "
                                "You can keep working meanwhile.")
@@ -529,7 +569,8 @@ class STBG_PT_batch(SidebarPanel, Panel):
 # Settings group stored in the preferences (the last class is the group).
 property_classes = (STBG_BatchItem, STBG_BatchSettings)
 classes = (STBG_OT_batch_add_folder, STBG_OT_batch_add_files, STBG_OT_batch_list_action,
-           STBG_OT_batch_start, STBG_OT_batch_cancel, STBG_UL_batch, STBG_PT_batch)
+           STBG_OT_batch_start, STBG_OT_batch_cancel, STBG_UL_batch, STBG_PT_batch,
+           STBG_PT_batch_scenes, STBG_PT_batch_frames, STBG_PT_batch_run)
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 

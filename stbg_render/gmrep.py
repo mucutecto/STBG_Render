@@ -289,6 +289,58 @@ def mapped_count(settings):
     return sum(1 for m in settings.materials if m.replacement)
 
 
+def scan_local(settings):
+    """Fill the list with the materials used in the open file (replacements
+    chosen before are kept). Returns the number of materials."""
+    previous = {m.name: m.replacement for m in settings.local_materials}
+    settings.local_materials.clear()
+    names = sorted((m.name for m in bpy.data.materials
+                    if m.library is None and m.users > 0),
+                   key=lambda n: (n.lower(), n))
+    for name in names:
+        item = settings.local_materials.add()
+        item.name = name
+        item.replacement = previous.get(name, "")
+    settings.local_index = min(settings.local_index, max(0, len(names) - 1))
+    return len(names)
+
+
+def replace_local(settings):
+    """Replace the mapped materials of the open file with library materials
+    (same steps as the background worker, without saving or purging)."""
+    result = {"replaced": [], "missing_in_library": [], "not_found": []}
+    library = bpy.path.abspath(settings.library_path)
+    link = settings.import_mode == 'LINK'
+    local = {m.name: m for m in bpy.data.materials if m.library is None}
+    mapping = {m.name: m.replacement for m in settings.local_materials if m.replacement}
+    todo = {old: new for old, new in mapping.items() if old in local and old != new}
+    result["not_found"] = sorted(old for old in mapping if old not in local)
+    wanted = sorted(set(todo.values()))
+    loaded = {}
+    if wanted:
+        with bpy.data.libraries.load(library, link=link, relative=link) as (data_from, data_to):
+            names = [n for n in wanted if n in set(data_from.materials)]
+            data_to.materials = list(names)
+        loaded = {n: m for n, m in zip(names, data_to.materials) if m is not None}
+    result["missing_in_library"] = sorted(set(wanted) - set(loaded))
+    for old_name, new_name in sorted(todo.items()):
+        new_mat = loaded.get(new_name)
+        old_mat = local[old_name]
+        if new_mat is None or new_mat == old_mat:
+            continue
+        old_mat.user_remap(new_mat)
+        old_mat.use_fake_user = False
+        bpy.data.materials.remove(old_mat, do_unlink=True)
+        result["replaced"].append((old_name, new_name))
+    if settings.keep_library_name and not link:
+        names = {m.name for m in bpy.data.materials if m.library is None}
+        for new_name, mat in loaded.items():
+            if mat.name != new_name and new_name not in names:
+                mat.name = new_name
+                names.add(new_name)
+    return result
+
+
 def _library_path_update(self, _context):
     load_library(self)
 
@@ -376,6 +428,11 @@ class STBG_PG_gmrep_settings(PropertyGroup):
     show_sources: BoolProperty(name="Show Files", default=True)
     show_file_details: BoolProperty(name="Show Details", default=False)
 
+    # Prepare > 03 Materials: the materials of the open file.
+    local_materials: CollectionProperty(type=STBG_PG_gmrep_material)
+    local_index: IntProperty(name="Active Material")
+    local_replaced: IntProperty(default=0, description="Materials replaced in this file")
+
 
 class STBG_PG_gmrep_runtime(PropertyGroup):
     is_running: BoolProperty(default=False)
@@ -426,6 +483,19 @@ class STBG_UL_gmrep_files(UIList):
             flags = [self.bitflag_filter_item] * len(items)
         order = helper.sort_items_by_name(items, "name") if self.use_filter_sort_alpha else []
         return flags, order
+
+
+class STBG_UL_gmrep_local(UIList):
+    """Materials of the open file: name > library material."""
+
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
+        split = layout.split(factor=0.48, align=True)
+        split.label(text=item.name, icon='MATERIAL')
+        right = split.row(align=True)
+        right.alert = bool(item.replacement) and len(data.library_materials) > 0 \
+            and item.replacement not in data.library_materials
+        right.prop_search(item, "replacement", data, "library_materials", text="",
+                          icon='FORWARD' if item.replacement else 'NONE')
 
 
 class STBG_UL_gmrep_materials(UIList):
@@ -743,6 +813,77 @@ class STBG_OT_gmrep_clear_mapping(Operator):
                 mat.replacement = ""
         elif 0 <= s.materials_index < len(s.materials):
             s.materials[s.materials_index].replacement = ""
+        return {'FINISHED'}
+
+
+class STBG_OT_gmrep_scan_local(Operator):
+    """Read the materials used in the open file"""
+    bl_idname = "stbg_render.gmrep_scan_local"
+    bl_label = "Read Materials"
+
+    def execute(self, context):
+        s = get_settings(context)
+        count = scan_local(s)
+        if s.library_path and not s.library_materials:
+            load_library(s)
+        self.report({'INFO'}, "%d material(s) in this file" % count)
+        return {'FINISHED'}
+
+
+class STBG_OT_gmrep_match_local(Operator):
+    """Map every material of the open file to the library material with the same name (also 'Name.001' to 'Name')"""
+    bl_idname = "stbg_render.gmrep_match_local"
+    bl_label = "Auto-Match"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        s = get_settings(context)
+        return len(s.local_materials) > 0 and len(s.library_materials) > 0
+
+    def execute(self, context):
+        s = get_settings(context)
+        count = 0
+        for mat in s.local_materials:
+            if mat.replacement:
+                continue
+            base = mat.name
+            if base not in s.library_materials and "." in base and base.rsplit(".", 1)[1].isdigit():
+                base = base.rsplit(".", 1)[0]
+            if base in s.library_materials and base != mat.name:
+                mat.replacement = base
+                count += 1
+        self.report({'INFO'}, "Matched %d material(s)" % count)
+        return {'FINISHED'}
+
+
+class STBG_OT_gmrep_replace_local(Operator):
+    """Replace the mapped materials in the open file with the library materials (Ctrl+Z undoes it)"""
+    bl_idname = "stbg_render.gmrep_replace_local"
+    bl_label = "Replace"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        s = get_settings(context)
+        return any(m.replacement and m.replacement != m.name for m in s.local_materials) \
+            and os.path.isfile(bpy.path.abspath(s.library_path))
+
+    def execute(self, context):
+        s = get_settings(context)
+        try:
+            result = replace_local(s)
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            self.report({'ERROR'}, "Replace failed: %s" % exc)
+            return {'CANCELLED'}
+        s.local_replaced += len(result["replaced"])
+        scan_local(s)
+        for item in s.local_materials:
+            item.replacement = ""
+        msg = "Replaced %d material(s)" % len(result["replaced"])
+        if result["missing_in_library"]:
+            msg += "; not in the library: " + ", ".join(result["missing_in_library"])
+        self.report({'WARNING'} if result["missing_in_library"] else {'INFO'}, msg)
         return {'FINISHED'}
 
 
@@ -1359,6 +1500,10 @@ classes = (
     STBG_PG_gmrep_runtime,
     STBG_UL_gmrep_files,
     STBG_UL_gmrep_materials,
+    STBG_UL_gmrep_local,
+    STBG_OT_gmrep_scan_local,
+    STBG_OT_gmrep_match_local,
+    STBG_OT_gmrep_replace_local,
     STBG_OT_gmrep_add_files,
     STBG_OT_gmrep_add_folder,
     STBG_OT_gmrep_remove_file,

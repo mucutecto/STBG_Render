@@ -21,7 +21,7 @@ SETTING_KEYS = (
     "curve_model", "stiffness",
     "length_mode", "length", "stub_length", "bend_radius", "roundness",
     "diameter", "segments", "sides", "caps",
-    "normalize_uv", "use_default_material", "use_checker", "checker_scale",
+    "normalize_uv", "use_default_material", "material_name", "use_checker", "checker_scale",
     "show_plane", "avoid_collisions", "collision_radius",
     "collision_clearance", "max_extension",
 )
@@ -331,9 +331,11 @@ def generate(scene, settings, s1, s2, tube_name=TUBE_NAME,
     obj[MARKER_PROP] = True
 
     if settings.use_default_material:
-        mat, mwarn = material.ensure_material(settings.use_checker, settings.checker_scale)
-        for w in mwarn:
-            result.warn(w)
+        mat = None if settings.use_checker else             material.find_scene_material(getattr(settings, "material_name", ""))
+        if mat is None:
+            mat, mwarn = material.ensure_material(settings.use_checker, settings.checker_scale)
+            for w in mwarn:
+                result.warn(w)
         if mat is not None:
             material.assign_material(obj, mat)
 
