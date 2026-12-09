@@ -69,16 +69,26 @@ DEFAULT_EMPTY_PAIRS = (
 # Default material index -> finish suffix mapping. Editable in the UI.
 # Index 0 is Chrom: nothing is added to the file name.
 DEFAULT_FINISH_MAP = (
-    (0, ""),
-    (1, "_S"),
-    (2, "_RG"),
-    (3, "_BN"),
-    (4, "_BG"),
-    (5, "_BC"),
-    (6, "_BWB"),
-    (7, "_DB"),
-    (8, "_BGM"),
-    (9, "_BS"),
+    # (material index, finish, file name suffix)
+    (0, "Chrom", ""),
+    (1, "Rose Gold", "_RG"),
+    (2, "Mattblack", "_S"),
+    (3, "Dark Bronze", "_DB"),
+    (4, "Brushed Nickel", "_BN"),
+    (5, "Brushed Gold", "_BG"),
+    (6, "Brushed Copper", "_BC"),
+    (7, "Brushed Warm Bronze", "_BWB"),
+    (8, "Brushed Gun Metal", "_BGM"),
+    (9, "Brushed Steel", "_BS"),
+)
+# Version of the default table. Tables saved before (1.0-1.5: other index
+# order, no finish names) that still hold an old default are replaced once.
+FINISH_MAP_VERSION = 2
+OLD_FINISH_MAPS = (
+    [(0, ""), (1, "_S"), (2, "_RG"), (3, "_BN"), (4, "_BG"), (5, "_BC"), (6, "_BWB"),
+     (7, "_BDB"), (8, "_BGM"), (9, "_BS")],
+    [(0, ""), (1, "_S"), (2, "_RG"), (3, "_BN"), (4, "_BG"), (5, "_BC"), (6, "_BWB"),
+     (7, "_DB"), (8, "_BGM"), (9, "_BS")],
 )
 
 # Data-block collections checked when cleaning up data that was appended
@@ -284,11 +294,41 @@ def fill_default_pairs(prefs):
 
 def fill_default_finish_map(prefs):
     prefs.finish_map.clear()
-    for index, suffix in DEFAULT_FINISH_MAP:
+    for index, label, suffix in DEFAULT_FINISH_MAP:
         item = prefs.finish_map.add()
         item.index = index
+        item.label = label
         item.suffix = suffix
     prefs.finish_map_index = 0
+    prefs.finish_map_version = FINISH_MAP_VERSION
+
+
+def migrate_finish_map(prefs):
+    """Once per older table: an untouched old default becomes the current
+    default; an edited table is kept and gets the finish names by suffix."""
+    if prefs.finish_map_version >= FINISH_MAP_VERSION:
+        return False
+    rows = [(e.index, e.suffix.strip()) for e in prefs.finish_map]
+    if rows in OLD_FINISH_MAPS:
+        fill_default_finish_map(prefs)
+        return True
+    names = {suffix: label for _i, label, suffix in DEFAULT_FINISH_MAP}
+    for entry in prefs.finish_map:
+        if not entry.label:
+            entry.label = names.get(entry.suffix.strip(), "")
+    prefs.finish_map_version = FINISH_MAP_VERSION
+    return True
+
+
+def finish_entry(prefs, index):
+    """The row of the finish table for a material index, or None."""
+    return next((e for e in prefs.finish_map if e.index == index), None)
+
+
+def finish_text(entry):
+    """'Rose Gold (_RG)' / 'Chrom (no suffix)'."""
+    suffix = entry.suffix.strip() or "no suffix"
+    return f"{entry.label} ({suffix})" if entry.label else suffix
 
 
 # =============================================================================
@@ -542,6 +582,11 @@ class RA_FinishEntry(PropertyGroup):
         min=0,
         update=mark_prefs_dirty,
     )
+    label: StringProperty(
+        name="Finish",
+        description="Name of the finish (only shown, not written into the file name)",
+        update=mark_prefs_dirty,
+    )
     suffix: StringProperty(
         name="Suffix",
         description="Finish suffix added to the file name (empty = nothing is added)",
@@ -646,6 +691,7 @@ class RA_AddonPreferences(AddonPreferences):
     )
     finish_map: CollectionProperty(type=RA_FinishEntry)
     finish_map_index: IntProperty(name="Active Mapping", default=0)
+    finish_map_version: IntProperty(default=0, options={'HIDDEN'})
 
     # --- Output naming --------------------------------------------------------
     output_folder: StringProperty(
@@ -693,11 +739,7 @@ class RA_AddonPreferences(AddonPreferences):
     defaults_initialized: BoolProperty(default=False, options={'HIDDEN'})
 
     def draw(self, context):
-        layout = self.layout
-        layout.label(text="All settings are in the 3D Viewport Sidebar (N), "
-                          "tab 'STBG_Render' > Render.", icon='INFO')
-        layout.label(text="Enable 'Auto-Save Preferences' or save the preferences "
-                          "to keep your settings.")
+        draw_preferences(self, context, self.layout)
 
 
 # =============================================================================
@@ -717,18 +759,105 @@ class RA_UL_empty_pairs(UIList):
 
 
 class RA_UL_finish_map(UIList):
-    """Editable list of material index -> finish suffix."""
+    """Editable list of material index -> finish name and suffix."""
     bl_idname = "RA_UL_finish_map"
 
     def draw_item(self, context, layout, data, item, icon, active_data,
                   active_propname, index):
         row = layout.row(align=True)
-        split = row.split(factor=0.3, align=True)
+        split = row.split(factor=0.14, align=True)
         split.prop(item, "index", text="")
-        sub = split.row(align=True)
-        sub.prop(item, "suffix", text="")
-        if not item.suffix.strip():
-            sub.label(text="(none)")
+        split = split.split(factor=0.7, align=True)
+        split.prop(item, "label", text="")
+        split.prop(item, "suffix", text="")
+
+
+def _section(layout, title, icon):
+    box = layout.box()
+    box.label(text=title, icon=icon)
+    return box
+
+
+def draw_preferences(prefs, context, layout):
+    """Preferences > Add-ons > STBG_Render: the tables and names that stay the
+    same in every file."""
+    head = layout.row()
+    if context.preferences.use_preferences_save:
+        head.label(text="Changes are saved automatically (Auto-Save Preferences is on).",
+                   icon='CHECKMARK')
+    else:
+        head.label(text="Save Preferences to keep the changes after Blender restarts.",
+                   icon='INFO')
+        head.operator("wm.save_userpref", text="Save Preferences", icon='FILE_TICK')
+
+    box = _section(layout, "Finish Mapping  ·  material index › finish › file name suffix",
+                   'MATERIAL')
+    box.prop(prefs, "finish_material", text="Finish material")
+    row = box.row()
+    row.prop(prefs, "index_source", expand=True)
+    head = box.row()
+    split = head.split(factor=0.14)
+    split.label(text="Index")
+    split = split.split(factor=0.7)
+    split.label(text="Finish")
+    split.label(text="Suffix")
+    head.label(text="", icon='BLANK1')
+    row = box.row()
+    # Every row visible: the table grows with each finish that is added.
+    row.template_list(RA_UL_finish_map.bl_idname, "prefs", prefs, "finish_map",
+                      prefs, "finish_map_index", rows=max(10, len(prefs.finish_map)))
+    col = list_buttons(row, RA_OT_list_action.bl_idname,
+                       (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), None,
+                        ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), None),
+                       list_name='FINISH')
+    op = col.operator(RA_OT_load_defaults.bl_idname, text="", icon='LOOP_BACK')
+    op.list_name = 'FINISH'
+    row = box.row()
+    row.scale_y = 1.3
+    op = row.operator(RA_OT_list_action.bl_idname, text="Add Finish", icon='ADD')
+    op.list_name, op.action = 'FINISH', 'ADD'
+    _mapping, err = validated_finish_map(prefs)
+    if err:
+        ui_note(box, err, icon='ERROR')
+    else:
+        seen, twice = set(), []
+        for entry in prefs.finish_map:
+            suffix = entry.suffix.strip()
+            if suffix and suffix in seen and suffix not in twice:
+                twice.append(suffix)
+            seen.add(suffix)
+        if twice:
+            ui_note(box, "Same suffix on several rows: " + ", ".join(twice), icon='ERROR')
+        ui_note(box, "Add Finish adds the next index. Type the name and suffix; the "
+                     "suffix goes into the file name (empty: nothing is added).")
+
+    box = _section(layout, "Empty Pairs  ·  model empty _B › scene empty _T",
+                   'EMPTY_ARROWS')
+    row = box.row()
+    row.template_list(RA_UL_empty_pairs.bl_idname, "prefs", prefs, "empty_pairs",
+                      prefs, "empty_pairs_index", rows=5)
+    col = list_buttons(row, RA_OT_list_action.bl_idname,
+                       (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), None), list_name='PAIRS')
+    op = col.operator(RA_OT_load_defaults.bl_idname, text="", icon='LOOP_BACK')
+    op.list_name = 'PAIRS'
+    _pairs, err = validated_pairs(prefs)
+    if err:
+        ui_note(box, err, icon='ERROR')
+
+    box = _section(layout, "File Names", 'SORTALPHA')
+    row = box.row()
+    row.prop(prefs, "name_prefix")
+    row.prop(prefs, "name_suffix")
+    row = box.row()
+    row.prop(prefs, "overwrite")
+    row.prop(prefs, "auto_naming")
+
+    box = _section(layout, "Folders", 'FILE_FOLDER')
+    col = box.column()
+    col.prop(prefs, "scene_folder", text="Scenes")
+    col.prop(prefs, "model_folder", text="Models")
+    col.prop(prefs, "output_folder", text="Renders")
+    col.prop(prefs, "save_folder", text="Saved scenes")
 
 
 # =============================================================================
@@ -776,6 +905,8 @@ class RA_OT_list_action(Operator):
                 item.b_name, item.t_name = "NEW_B", "NEW_T"
             else:
                 item.index = max((e.index for e in coll if e != item), default=-1) + 1
+                item.label = "New Finish"
+                item.suffix = "_"
             setattr(prefs, coll_attr + "_index", len(coll) - 1)
         else:
             edit_list(prefs, coll_attr, coll_attr + "_index", self.action)
@@ -805,6 +936,27 @@ class RA_OT_load_defaults(Operator):
         mark_prefs_dirty(None, context)
         self.report({'INFO'}, "Default values loaded.")
         return {'FINISHED'}
+
+
+class RA_OT_open_preferences(Operator):
+    """Open Preferences > Add-ons > STBG_Render: finish table, empty pairs, file names and folders"""
+    bl_idname = "render_automation.open_preferences"
+    bl_label = "Edit in Preferences"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        try:
+            bpy.ops.preferences.addon_show(module=ADDON_ID)
+        except Exception:  # noqa: BLE001 - older Blender
+            bpy.ops.screen.userpref_show(section='ADDONS')
+            context.window_manager.addon_search = "STBG_Render"
+        return {'FINISHED'}
+
+
+def draw_prefs_link(layout, text):
+    row = layout.row(align=True)
+    row.label(text=text)
+    row.operator(RA_OT_open_preferences.bl_idname, text="", icon='PREFERENCES')
 
 
 # =============================================================================
@@ -1663,6 +1815,11 @@ class RA_PT_model(SidebarPanel, Panel):
             ui_note(layout, "Materials already in the scene are used instead of "
                             "imported copies.")
 
+        _pairs, pairs_err = validated_pairs(prefs)
+        draw_prefs_link(layout, f"Empty pairs  _B › _T:  {len(prefs.empty_pairs)}")
+        if pairs_err:
+            ui_note(layout, pairs_err, icon='ERROR')
+
         _path, err = selected_model_path(prefs)
         ui_action(layout, RA_OT_import_model.bl_idname, "Import Model",
                   enabled=err is None)
@@ -1690,35 +1847,6 @@ class RA_PT_model(SidebarPanel, Panel):
             op.model_name = entry.name
 
 
-class RA_PT_pairs(SidebarPanel, Panel):
-    bl_idname = "RA_PT_pairs"
-    bl_label = "Empty Pairs  (_B › _T)"
-    bl_parent_id = "RA_PT_model"
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw_header_preset(self, context):
-        prefs = get_prefs(context)
-        if prefs is not None:
-            self.layout.label(text=f"{len(prefs.empty_pairs)} pairs")
-
-    def draw(self, context):
-        layout = self.layout
-        prefs = get_prefs(context)
-        if prefs is None:
-            return
-        row = layout.row()
-        row.template_list(RA_UL_empty_pairs.bl_idname, "", prefs, "empty_pairs",
-                          prefs, "empty_pairs_index", rows=5)
-        col = list_buttons(row, RA_OT_list_action.bl_idname,
-                           (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), None), list_name='PAIRS')
-        op = col.operator(RA_OT_load_defaults.bl_idname, text="", icon='LOOP_BACK')
-        op.list_name = 'PAIRS'
-
-        _pairs, err = validated_pairs(prefs)
-        if err:
-            ui_note(layout, err, icon='ERROR')
-
-
 class RA_PT_finish(SidebarPanel, Panel):
     bl_idname = "RA_PT_finish"
     bl_label = "03   Finish Mapping"
@@ -1732,21 +1860,9 @@ class RA_PT_finish(SidebarPanel, Panel):
             return
         scene = context.scene
 
-        ui_field(layout, prefs, "finish_material", "Finish material contains")
-        col = layout.column(align=True)
-        col.label(text="Index source")
-        row = col.row()
-        row.prop(prefs, "index_source", expand=True)
-
-        row = layout.row()
-        row.template_list(RA_UL_finish_map.bl_idname, "", prefs, "finish_map",
-                          prefs, "finish_map_index", rows=5)
-        col = list_buttons(row, RA_OT_list_action.bl_idname,
-                           (('ADD', 'ADD'), ('REMOVE', 'REMOVE'), None,
-                            ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN'), None),
-                           list_name='FINISH')
-        op = col.operator(RA_OT_load_defaults.bl_idname, text="", icon='LOOP_BACK')
-        op.list_name = 'FINISH'
+        source = "Material" if prefs.index_source == 'MATERIAL' else "Object"
+        draw_prefs_link(layout, f"{len(prefs.finish_map)} finishes  ·  "
+                                f"'{prefs.finish_material}'  ·  {source} Pass Index")
 
         # Live check for the frame shown in the timeline (model of the camera
         # that renders this frame).
@@ -1778,8 +1894,8 @@ class RA_PT_finish(SidebarPanel, Panel):
             draw_wrapped(col, f"{len(users)} objects use it; reading '{obj.name}'.")
         index = finish_index_at(prefs, obj, material, scene.frame_current)
         if mapping is not None and index in mapping:
-            suffix = mapping[index] or "none"
-            col.label(text=f"Frame {scene.frame_current}    index {index}  ›  {suffix}",
+            col.label(text=f"Frame {scene.frame_current}    index {index}  ›  "
+                           f"{finish_text(finish_entry(prefs, index))}",
                       icon='CHECKMARK')
         else:
             col.label(text=f"Frame {scene.frame_current}    index {index} is not mapped",
@@ -1799,10 +1915,8 @@ class RA_PT_output(SidebarPanel, Panel):
         scene = context.scene
 
         ui_field(layout, prefs, "output_folder", "Output folder")
-        row = layout.row()
-        ui_field(row, prefs, "name_prefix", "Prefix")
-        ui_field(row, prefs, "name_suffix", "Suffix")
-        layout.prop(prefs, "overwrite", text="Overwrite existing files")
+        draw_prefs_link(layout, f"Names  {prefs.name_prefix} · {prefs.name_suffix}  ·  "
+                                f"overwrite {'on' if prefs.overwrite else 'off'}")
 
         info, err = resolve_frame_output(scene, prefs, scene.frame_current)
         box = layout.box()
@@ -1960,6 +2074,7 @@ classes = (
     RA_UL_finish_map,
     RA_OT_list_action,
     RA_OT_load_defaults,
+    RA_OT_open_preferences,
     RA_OT_open_scene_file,
     RA_OT_import_model,
     RA_OT_refresh_models,
@@ -1969,7 +2084,6 @@ classes = (
     RA_PT_main,
     RA_PT_source,
     RA_PT_model,
-    RA_PT_pairs,
     RA_PT_finish,
     RA_PT_output,
     RA_PT_cameras,
@@ -1998,6 +2112,8 @@ def _init_default_tables():
         if len(prefs.finish_map) == 0:
             fill_default_finish_map(prefs)
         prefs.defaults_initialized = True
+        mark_prefs_dirty()
+    if migrate_finish_map(prefs):
         mark_prefs_dirty()
     return None
 

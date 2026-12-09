@@ -620,9 +620,9 @@ class STBG_PT_mpa_ranges(SidebarPanel, Panel):
             box.prop(current, "index")
             prefs = ra.get_prefs(context)
             if prefs:
-                hit = next((f for f in prefs.finish_map if f.index == current.index), None)
+                hit = ra.finish_entry(prefs, current.index)
                 if hit is not None:
-                    ui_note(box, f"Finish suffix: '{hit.suffix}'", icon='CHECKMARK')
+                    ui_note(box, "Finish: " + ra.finish_text(hit), icon='CHECKMARK')
         else:
             box.template_list("STBG_UL_mpa_values", "", current, "values", s, "value_active",
                               rows=3)

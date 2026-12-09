@@ -30,7 +30,31 @@ Download the zip for your Blender from the [latest release](https://github.com/m
 
 Before installing, turn off the stand-alone *Render Automation* and *Parabola Tube Generator* add-ons. The stand-alone *GMRep* may stay on, but it is no longer needed. Restart Blender after an update.
 
-Since 1.5.0, finish index 7 is `_DB` (before: `_BDB`). An update keeps your finish table: edit row 7 in the Render tab, or press Reset.
+### Settings in the add-on preferences (1.6)
+
+*Preferences › Add-ons › STBG_Render* holds the settings that are the same in every file. Edit them there; with Auto-Save Preferences on they are stored at once, otherwise press **Save Preferences**. The ⚙ buttons in the Render tab open this page.
+
+- **Finish Mapping**: material index › finish › file name suffix. **Add Finish** adds a row with the next index; type its name and suffix. The list has no limit.
+- **Empty Pairs**: `_B` › `_T`
+- **File Names**: prefix, suffix, overwrite, automatic names for Ctrl+F12
+- **Folders**: scenes, models, renders and saved scenes
+
+The default finish table since 1.6:
+
+| Index | Finish | Suffix |
+|---|---|---|
+| 0 | Chrom | *(none)* |
+| 1 | Rose Gold | `_RG` |
+| 2 | Mattblack | `_S` |
+| 3 | Dark Bronze | `_DB` |
+| 4 | Brushed Nickel | `_BN` |
+| 5 | Brushed Gold | `_BG` |
+| 6 | Brushed Copper | `_BC` |
+| 7 | Brushed Warm Bronze | `_BWB` |
+| 8 | Brushed Gun Metal | `_BGM` |
+| 9 | Brushed Steel | `_BS` |
+
+When you update, a finish table that still has an old default order is replaced by this one. A table you changed yourself is kept, and its rows get the finish names.
 
 ## Presentation
 
