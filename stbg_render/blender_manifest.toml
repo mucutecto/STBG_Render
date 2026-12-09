@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "stbg_render"
-version = "1.4.6"
+version = "1.5.1"
 name = "STBG_Render"
-tagline = "Render, materials, hose, batch, global parameters and export"
+tagline = "Render, materials, hose, batch, material replace and export"
 maintainer = "STBG"
 type = "add-on"
 
@@ -14,4 +14,4 @@ blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Import models from .blend files, save scene files, write rendered images and start background Blender processes for batch rendering"
+files = "Import models from .blend files, save scene files, write rendered images and start background Blender processes for batch rendering and for replacing materials in the .blend files you select"

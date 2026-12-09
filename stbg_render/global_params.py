@@ -22,7 +22,8 @@ from bpy.props import (BoolProperty, EnumProperty, FloatProperty,
 from bpy.types import Operator, Panel, PropertyGroup
 
 from . import render_automation as ra
-from .common import SidebarPanel, mark_prefs_dirty, prefs_group, ui_action, ui_note
+from .common import (SidebarPanel, get_prefs, mark_prefs_dirty, prefs_group, ui_action,
+                     ui_note)
 
 GREEN = (0.0, 1.0, 0.0)
 PREFS_KEY = "global_params"
@@ -145,6 +146,8 @@ def before_scene_save(context):
     settings = get_settings(context)
     if settings is None or not settings.auto_apply:
         return None
+    if not getattr(get_prefs(context), "use_stbg_settings", True):
+        return None  # Switch at the top of the sidebar off: Blender's defaults.
     cameras, warnings = apply_global(context.scene, settings, context)
     note = f"Global parameters applied ({cameras} camera(s))."
     if warnings:
@@ -334,7 +337,7 @@ def register():
 
 def _startup_theme():
     settings = get_settings()
-    if settings is not None:
+    if settings is not None and getattr(get_prefs(), "use_stbg_settings", True):
         try:
             apply_theme_and_overlays(settings)
         except Exception as exc:  # noqa: BLE001 - only cosmetic

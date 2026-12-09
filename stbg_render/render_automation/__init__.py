@@ -76,7 +76,7 @@ DEFAULT_FINISH_MAP = (
     (4, "_BG"),
     (5, "_BC"),
     (6, "_BWB"),
-    (7, "_BDB"),
+    (7, "_DB"),
     (8, "_BGM"),
     (9, "_BS"),
 )
@@ -1414,6 +1414,8 @@ def _on_render_init(scene, *_args):
     prefs = get_prefs()
     if prefs is None or not prefs.auto_naming:
         return
+    if not getattr(prefs, "use_stbg_settings", True):
+        return  # Switch at the top of the sidebar off: Blender's own behaviour.
     if not scene_has_models(scene):
         return  # Not an add-on scene: normal Blender behavior.
     frames = sorted(set(range_frames(scene)) | {scene.frame_current})

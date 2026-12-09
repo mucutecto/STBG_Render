@@ -10,13 +10,16 @@ follow the work order:
                                                       (parabola_tube_generator/)
   * Batch    - render a list of .blend files in background Blender processes
                                                       (batch_render, batch_worker)
+  * GMRep    - replace materials in many .blend files at once with materials
+               from a library .blend file             (gmrep)
   * Global Parameters - output, colour management and camera safe areas,
                applied when the _Szene file is saved  (global_params)
   * Export   - preset folders (Original PNG + centre crops as JPG) written
                after every render                     (export_presets)
 
 Helpers shared by all tabs are in common.py; the Reset button of the tab
-bar (every setting back to its default) is in reset.py. This file registers the tools,
+bar (every setting back to its default) is in reset.py; the switch above the
+tabs (STBG_Render settings on, or Blender's defaults) is in master_switch.py. This file registers the tools,
 moves their panels into the STBG_Render category and shows the panels of
 the active tab.
 
@@ -27,11 +30,12 @@ Blender 4.2+ Extensions (see build.py).
 bl_info = {
     "name": "STBG_Render",
     "author": "STBG",
-    "version": (1, 4, 6),
+    "version": (1, 5, 1),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
     "description": "Render Automation, Material tools, Schlauch (hose), Batch Render, "
-                   "Global Parameters and Export presets, separated by tabs",
+                   "GMRep material replacement, Global Parameters and Export presets, "
+                   "separated by tabs",
     "category": "Render",
 }
 
@@ -41,7 +45,8 @@ if "bpy" in locals():
     # the older version did not have is simply imported below.
     import importlib
     for _name in ("common", "render_automation", "batch_render", "material_tools",
-                  "global_params", "export_presets", "parabola_tube_generator", "reset"):
+                  "global_params", "export_presets", "parabola_tube_generator", "gmrep",
+                  "master_switch", "reset"):
         if _name in globals():
             importlib.reload(globals()[_name])
 
@@ -51,7 +56,7 @@ from bpy.types import Panel  # noqa: E402
 
 from . import common, parabola_tube_generator, render_automation  # noqa: E402
 from . import batch_render, export_presets, global_params, material_tools  # noqa: E402
-from . import reset  # noqa: E402
+from . import gmrep, master_switch, reset  # noqa: E402
 from .common import CATEGORY, draw_wrapped, redraw  # noqa: E402
 from .parabola_tube_generator import ui as ptg_ui  # noqa: E402
 
@@ -64,6 +69,8 @@ TABS = (
      "S_01 and S_02", 'CURVE_BEZCURVE', 1),
     ('BATCH', "Batch", "Batch Render: render several .blend files in the background",
      'RENDER_ANIMATION', 2),
+    ('GMREP', "GMRep", "GMRep (Global Material Replacer): replace materials in many "
+     ".blend files at once with materials from a library file", 'NODE_MATERIAL', 6),
     ('GLOBAL', "Global Parameters", "Output, colour management and camera safe areas "
      "for every _Szene file", 'PREFERENCES', 4),
     ('EXPORT', "Export", "Export presets: the folders and crops written after every "
@@ -90,6 +97,7 @@ class STBG_PT_tabs(Panel):
 
     def draw(self, context):
         wm = context.window_manager
+        master_switch.draw(self.layout, context)
         self._draw_tabs(context, wm)
         error = _ERRORS.get(wm.stbg_active_tab)
         if error:
@@ -104,11 +112,18 @@ class STBG_PT_tabs(Panel):
 
     def _draw_tabs(self, context, wm):
         width = context.region.width / max(0.5, context.preferences.system.ui_scale)
-        # Work order in one row (wide sidebar) or a 2 x 2 grid (narrow), so
-        # names are not cut off; Global Parameters and Export below.
-        rows = (TABS[0:4],) if width >= 400 else (TABS[0:2], TABS[2:4])
+        # The five tools in work order: one row (wide sidebar), 3 + 2 or
+        # 2 + 2 + 1 (narrow), so names are not cut off; Global Parameters and
+        # Export below.
+        tools = TABS[0:5]
+        if width >= 520:
+            rows = (tools,)
+        elif width >= 330:
+            rows = (tools[0:3], tools[3:5])
+        else:
+            rows = (tools[0:2], tools[2:4], tools[4:5])
         col = self.layout.column(align=True)
-        for items in rows + (TABS[4:6],):
+        for items in rows + (TABS[5:7],):
             row = col.row(align=True)
             row.scale_y = 1.3
             for item in items:
@@ -152,6 +167,7 @@ TOOLS = (
     ('RENDER', render_automation, render_automation.classes),
     ('MATERIAL', material_tools, material_tools.classes),
     ('BATCH', batch_render, batch_render.classes),
+    ('GMREP', gmrep, gmrep.classes),
     ('HOSE', parabola_tube_generator, ptg_ui.classes),
     ('GLOBAL', global_params, global_params.classes),
     ('EXPORT', export_presets, export_presets.classes),
@@ -225,9 +241,12 @@ def register():
         _registered.append(cls)
     for module in SETTINGS_MODULES:
         _register_settings(module)
+    master_switch.add_preference(render_automation.RA_AddonPreferences.__annotations__)
     _ERRORS.clear()
     for tab_id, module, _classes in TOOLS:
         _register_tool(tab_id, module)
+    master_switch.register()
+    _registered.append(master_switch.unregister)
 
 
 def unregister():

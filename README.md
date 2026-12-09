@@ -8,10 +8,16 @@ A Blender add-on for product renders. It handles the whole job from an empty sce
 | **Material** | Rotates UVs by 90° and animates the finish (Material Pass Index) per frame range. |
 | **Schlauch** | Builds the shower hose (parabola tube) between the empties `S_01` and `S_02`. |
 | **Batch** | Renders a list of saved scene files in background Blender processes. |
+| **GMRep** | Replaces materials in many `.blend` files at once with materials from a library file. Materials with the same name in several files are one row; each file gets a backup in `_gmrep_backup`, is changed in a background Blender and saved. |
 | **Global Parameters** | Sets 4550 × 4550 px, PNG 16 bit, 15 % compression, 300 ppi, ACES 2.0 / Look None and green camera safe areas. These are applied every time the scene is saved. |
 | **Export** | Writes every render into preset folders: `Original` (PNG) plus centre crops as 300 ppi JPGs. The crops are `Steinberg` 3550², `2500x2500 Reuter` 2500² (`_st` → `_m`) and `2665x3550 Hochkante`. |
 
-The **Reset** button at the end of the Global / Export row puts every add-on setting back to its default (folders, tables, names, batch list, export presets, global parameters). It asks first; an option also clears the add-on data of the open scene. Objects, materials and keyframes are never touched.
+The **STBG_Render Settings** switch above the tabs (new in 1.5.1) decides who sets up Blender:
+
+- **On** (default): the Global Parameters are written into the open scene and applied on every Save Scene As, the safe-area lines are green, and Ctrl+F12 / Render Animation save the frames with the automatic names.
+- **Off**: the same settings of the open scene go back to the values of a new Blender scene (1920 × 1080, PNG 8 bit, AgX, 72 ppi, standard safe areas, hidden in the camera, black lines). Ctrl+F12 is Blender's own again and Save Scene As no longer changes the scene. The tools in the tabs still work when you use them.
+
+The **Reset** button at the end of the Global / Export row puts every add-on setting back to its default (folders, tables, names, batch list, export presets, global parameters). It asks first; an option also clears the add-on data of the open scene, including the GMRep lists. Objects, materials and keyframes are never touched.
 
 ## Install
 
@@ -22,11 +28,13 @@ Download the zip for your Blender from the [latest release](https://github.com/m
 | `stbg_render-<version>-legacy.zip` | 4.0 and newer | *Preferences › Add-ons › Install from Disk*, then tick the add-on |
 | `stbg_render-<version>-extension.zip` | 4.2 and newer | Drag and drop the zip onto the Blender window |
 
-Before installing, turn off the stand-alone *Render Automation* and *Parabola Tube Generator* add-ons. Restart Blender after an update.
+Before installing, turn off the stand-alone *Render Automation* and *Parabola Tube Generator* add-ons. The stand-alone *GMRep* may stay on, but it is no longer needed. Restart Blender after an update.
+
+Since 1.5.0, finish index 7 is `_DB` (before: `_BDB`). An update keeps your finish table: edit row 7 in the Render tab, or press Reset.
 
 ## Presentation
 
-How the add-on works and what changed in 1.4.5 and 1.4.6: [`docs/STBG_Render_1.4.6.pdf`](docs/STBG_Render_1.4.6.pdf).
+How the add-on works, tab by tab, and what changed in each version: [`docs/STBG_Render_1.5.0.pdf`](docs/STBG_Render_1.5.0.pdf).
 
 ## Build
 

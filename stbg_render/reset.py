@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty
 from bpy.types import Operator
 
-from . import batch_render, export_presets, global_params
+from . import batch_render, export_presets, gmrep, master_switch
 from . import render_automation as ra
 from .common import get_prefs, mark_prefs_dirty, reset_group
 
@@ -21,15 +21,17 @@ def reset_preferences(prefs, context):
     export_presets.add_default_preset(prefs.export)
     prefs.export.active_preset = 0
     try:
-        global_params.apply_theme_and_overlays(prefs.global_params, context)  # green lines
+        # Settings switch back on: Ctrl+F12 with automatic names, green lines.
+        master_switch.apply_state(context, True, scene=False)
     except Exception as exc:  # noqa: BLE001 - only cosmetic
         print("STBG_Render: overlay colour:", exc)
     mark_prefs_dirty(None, context)
 
 
 def clear_scene(scene):
-    """Forget the add-on data stored in the scene. Objects, materials,
-    keyframes and the hose mesh stay as they are."""
+    """Forget the add-on data stored in the scene (also the GMRep file and
+    material lists). Objects, materials, keyframes and the hose mesh stay as
+    they are."""
     scene.ra_imported_models.clear()
     scene.ra_imported_root = None
     for key in ("ra_model_name", "ra_per_camera_models", "ra_source_scene_path",
@@ -40,7 +42,7 @@ def clear_scene(scene):
             del obj["ra_model"]   # Otherwise 'Refresh' would list it again.
         if obj.type == 'CAMERA':
             obj.ra_render_model = ""
-    for key in ("stbg_mpa", "parabola_tube"):
+    for key in ("stbg_mpa", "parabola_tube", "stbg_gmrep"):
         group = getattr(scene, key, None)
         if group is not None:
             reset_group(group)
@@ -54,14 +56,18 @@ class STBG_OT_reset_addon(Operator):
 
     scene_data: BoolProperty(
         name="Also clear this scene's add-on data",
-        description="Imported-model list, model name, camera models, index ranges and hose "
-                    "settings of the open scene. Objects, materials and keyframes stay",
+        description="Imported-model list, model name, camera models, index ranges, hose "
+                    "settings and the GMRep file list of the open scene. Objects, materials "
+                    "and keyframes stay",
         default=False)
 
     @classmethod
     def poll(cls, context):
         if ra.render_job_running() or batch_render.batch_running():
             cls.poll_message_set("Wait until the render or batch has finished")
+            return False
+        if gmrep.gmrep_running(context):
+            cls.poll_message_set("Wait until GMRep has finished replacing materials")
             return False
         if export_presets.crops_running():
             cls.poll_message_set("Wait until the export crops are written")
