@@ -25,7 +25,7 @@ Blender 4.2+ Extensions (see build.py).
 bl_info = {
     "name": "STBG_Render",
     "author": "STBG",
-    "version": (1, 7, 1),
+    "version": (1, 7, 2),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
     "description": "Product scenes in work order: Prepare (scene, import, materials, "

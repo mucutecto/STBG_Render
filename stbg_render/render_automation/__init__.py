@@ -507,23 +507,47 @@ def model_for_camera(scene, camera):
     return entry.name, entry.root, None
 
 
+_BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
+
+
+def clean_set_name(text):
+    """The set name as typed, without the characters Windows does not allow."""
+    return _BAD_NAME_CHARS.sub("", text or "").strip()
+
+
+def camera_file_name(scene, camera, model):
+    """Return the name block of the file name for a camera.
+
+    With '05 Cameras' on and a set name typed for the camera (a camera that
+    shows several products), the set name replaces the model name. The finish
+    is still read from the chosen model. Otherwise: the model name.
+    """
+    if camera is not None and getattr(scene, "ra_per_camera_models", False):
+        name = clean_set_name(getattr(camera, "ra_render_name", ""))
+        if name:
+            return name
+    return model
+
+
 def camera_number(scene, camera, model):
     """Return the camera number written into the file name ({camera}).
 
     'Model per camera' off: the camera name, as before.
-    'Model per camera' on: the cameras are counted per model, in the order of
-    '05 Cameras' (natural sort of the camera names). The first camera of a
-    model gives 1, the second camera of the same model 2, and so on.
+    'Model per camera' on: the cameras are counted per file name (the set
+    name if one is typed, else the model), in the order of '05 Cameras'
+    (natural sort of the camera names). The first camera of a name gives 1,
+    the next camera with the same name 2, and so on.
     Example: 1 -> A, 2 -> B, 3 -> B gives A_st1, B_st1, B_st2.
     """
     if camera is None or not getattr(scene, "ra_per_camera_models", False):
         return camera.name if camera is not None else ""
+    target = camera_file_name(scene, camera, model)
     cameras = sorted((o for o in scene.objects if o.type == 'CAMERA'),
                      key=lambda o: natural_key(o.name))
     number = 0
     for cam in cameras:
         cam_model, _root, err = model_for_camera(scene, cam)
-        if err or cam_model != model:
+        if err or camera_file_name(scene, cam, cam_model) != target:
             continue
         number += 1
         if cam == camera:
@@ -576,7 +600,7 @@ def resolve_frame_output(scene, prefs, frame):
         "finish": finish,
         "dir": out_dir,
         "model": model,
-        "name": build_file_name(prefs, model, finish,
+        "name": build_file_name(prefs, camera_file_name(scene, camera, model), finish,
                                 camera_number(scene, camera, model)),
     }, None
 
@@ -1969,6 +1993,14 @@ def natural_key(name):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
+def draw_set_name(layout, cam):
+    """Text field for the set name, with a hint where Blender supports it."""
+    try:
+        layout.prop(cam, "ra_render_name", text="", placeholder="Set name")
+    except TypeError:  # Blender without placeholders.
+        layout.prop(cam, "ra_render_name", text="")
+
+
 class RA_PT_cameras(SidebarPanel, Panel):
     bl_idname = "RA_PT_cameras"
     bl_label = "05   Camera Models"
@@ -2010,14 +2042,16 @@ class RA_PT_cameras(SidebarPanel, Panel):
         col = layout.column()
         for cam in cameras:
             row = col.row(align=True)
-            split = row.split(factor=0.32, align=True)
+            split = row.split(factor=0.2, align=True)
             # The camera that renders the frame shown in the timeline is marked.
             split.label(text=cam.name, icon='DOT' if cam == active else 'BLANK1')
             split.prop_search(cam, "ra_render_model", scene, "ra_imported_models",
                               text="")
+            # Optional set name: replaces the model name in the file name.
+            draw_set_name(split, cam)
             cam_model, _r, cam_err = model_for_camera(scene, cam)
             if not cam_err:
-                # The number written after the prefix, counted per model.
+                # The number written after the prefix, counted per file name.
                 prefix = getattr(get_prefs(context), "name_prefix", "")
                 row.label(text=f"{prefix}{camera_number(scene, cam, cam_model)}")
             assigned = cam.ra_render_model.strip()
@@ -2031,6 +2065,9 @@ class RA_PT_cameras(SidebarPanel, Panel):
         else:
             ui_note(layout, "Only models imported into this scene are listed. "
                             "Every rendered camera needs one.")
+        ui_note(layout, "Set name (optional): replaces the model name in the file "
+                        "name when a camera shows several products. The finish "
+                        "comes from the chosen model.")
 
 
 class RA_PT_save(SidebarPanel, Panel):
@@ -2214,6 +2251,12 @@ def register():
         description="Imported model rendered by this camera. Its name is used in the "
                     "output file name and its finish material gives the finish suffix",
     )
+    bpy.types.Object.ra_render_name = StringProperty(
+        name="Set Name",
+        description="Optional name for a camera that shows several products. It "
+                    "replaces the model name in the output file name; the finish "
+                    "still comes from the chosen model. Empty: the model name",
+    )
     bpy.types.Scene.ra_imported_root = PointerProperty(
         name="Imported Root",
         description="Root '_B' empty of the last imported model",
@@ -2266,7 +2309,8 @@ def unregister():
                  "ra_source_scene_path", "ra_imported_models"):
         if hasattr(bpy.types.Scene, attr):
             delattr(bpy.types.Scene, attr)
-    if hasattr(bpy.types.Object, "ra_render_model"):
-        del bpy.types.Object.ra_render_model
+    for attr in ("ra_render_model", "ra_render_name"):
+        if hasattr(bpy.types.Object, attr):
+            delattr(bpy.types.Object, attr)
 
     _unregister_classes()

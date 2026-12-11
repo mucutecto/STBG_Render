@@ -42,6 +42,7 @@ def clear_scene(scene):
             del obj["ra_model"]   # Otherwise 'Refresh' would list it again.
         if obj.type == 'CAMERA':
             obj.ra_render_model = ""
+            obj.ra_render_name = ""
     for key in ("stbg_mpa", "parabola_tube", "stbg_gmrep"):
         group = getattr(scene, key, None)
         if group is not None:

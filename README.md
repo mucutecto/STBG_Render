@@ -10,7 +10,7 @@ A Blender add-on for product renders. It handles the whole job from an empty sce
 | **02 Import** | Imports models onto their paired empties and reuses the scene's materials. |
 | **03 Materials** | Replaces materials of the open file with materials from a library file (Auto-Match also maps `Name.001` to `Name`). Ctrl+Z undoes it. |
 | **04 Finish** | Shows the finish of the current frame, animates the Material Pass Index per frame range and rotates UVs by 90°. |
-| **05 Cameras** | Chooses which imported model each camera renders. When it is on, the number after `_st` counts the cameras of each model: the first camera of a model gives `st1`, the next camera of the same model `st2`. |
+| **05 Cameras** | Chooses which imported model each camera renders. Optional **set name** per camera: for a camera that shows several products, it replaces the model name in the file name (the finish still comes from the chosen model; characters Windows does not allow in file names are removed). The number after `_st` counts the cameras of each file name: the first camera gives `st1`, the next camera with the same name `st2`. |
 | **06 Hose** | Builds the shower hose (parabola tube) between the empties `S_01` and `S_02` and gives it `Steinberg_Flat` (any material of the scene can be picked; without it `Parabola_Default` is used). |
 | **07 Output** | The folder of the renders and the next file name. |
 | **08 Save** | Saves `[Set_]{model}_Szene.blend`. **Save & Close** saves, then opens an empty file and shows Batch. |
