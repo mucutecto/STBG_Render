@@ -14,6 +14,7 @@ import atexit
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -145,7 +146,7 @@ def _start_next():
             _RUN["failed"] += 1
             continue
         _RUN.update(proc=proc, log=log, log_path=log_path, path=path,
-                    file_started=time.time())
+                    file_started=time.time(), file=_new_file_progress())
         if item:
             item.status, item.message = 'RUNNING', "Starting..."
         return True
@@ -167,20 +168,146 @@ def _read_result(log_path):
     return None
 
 
-def _progress_line(log_path):
-    """Last 'Fra:' line of the log, shortened, to show what is rendering."""
+PLAN_TAG = "STBG_PLAN:"
+FRAME_TAG = "STBG_FRAME:"
+STATS_TAG = "STBG_STATS:"
+_SAMPLE = re.compile(r"Sample (\d+)\s*/\s*(\d+)|Rendering (\d+)\s*/\s*(\d+) samples")
+_REMAINING = re.compile(r"Remaining:\s*([0-9:.]+)")
+
+
+def _seconds(text):
+    """'01:02.5' or '1:01:02.5' -> seconds."""
+    try:
+        total = 0.0
+        for part in text.split(":"):
+            total = total * 60 + float(part)
+        return total
+    except ValueError:
+        return None
+
+
+def clock(seconds):
+    """Seconds as h:mm:ss (or m:ss under an hour)."""
+    seconds = max(0, int(round(seconds or 0)))
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    return "%d:%02d:%02d" % (h, m, s) if h else "%d:%02d" % (m, s)
+
+
+def _new_file_progress():
+    return {"frames": 0, "done": 0, "frame": None, "frame_started": None,
+            "samples": None, "remaining": None, "pos": 0, "rest": ""}
+
+
+def _read_progress():
+    """Read what the worker wrote since the last call and update _RUN['file']."""
+    fp = _RUN.get("file")
+    log_path = _RUN.get("log_path")
+    if fp is None or not log_path:
+        return
     try:
         with open(log_path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - 4096))
-            tail = fh.read().decode("utf-8", "replace").splitlines()
+            fh.seek(fp["pos"])
+            data = fh.read()
+            fp["pos"] = fh.tell()
     except OSError:
-        return ""
-    for line in reversed(tail):
-        if line.startswith("Fra:"):
-            parts = [p.strip() for p in line.split("|")]
-            return " | ".join([parts[0].split()[0]] + parts[-1:])[:60]
-    return ""
+        return
+    text = fp["rest"] + data.decode("utf-8", "replace")
+    lines = re.split(r"[\r\n]", text)
+    fp["rest"] = lines.pop()  # incomplete last line
+    for line in lines:
+        if line.startswith(PLAN_TAG):
+            try:
+                fp["frames"] = int(json.loads(line[len(PLAN_TAG):]).get("frames", 0))
+            except ValueError:
+                pass
+        elif line.startswith(FRAME_TAG):
+            try:
+                info = json.loads(line[len(FRAME_TAG):])
+            except ValueError:
+                continue
+            if info.get("event") == "start":
+                fp.update(frame=info.get("frame"), frame_started=time.time(),
+                          samples=None, remaining=None)
+            elif info.get("event") == "done":
+                fp["done"] += 1
+                _RUN["frame_times"].append(float(info.get("seconds", 0.0)))
+                fp.update(frame_started=None, samples=None, remaining=None)
+        elif line.startswith(STATS_TAG) or line.startswith("Fra:"):
+            match = _SAMPLE.search(line)
+            if match:
+                a, b = (match.group(1), match.group(2)) if match.group(1) else \
+                    (match.group(3), match.group(4))
+                if int(b) > 0:
+                    fp["samples"] = (int(a), int(b))
+            match = _REMAINING.search(line)
+            if match:
+                fp["remaining"] = _seconds(match.group(1))
+
+
+def progress():
+    """Numbers for the progress display of the running batch, or None."""
+    if not _RUN.get("active"):
+        return None
+    now = time.time()
+    fp = _RUN.get("file") or _new_file_progress()
+    times = _RUN.get("frame_times", [])
+    average = sum(times) / len(times) if times else None
+
+    # Share of the frame that is rendering now.
+    part = 0.0
+    if fp["frame_started"] is not None:
+        if fp["samples"]:
+            part = fp["samples"][0] / fp["samples"][1]
+        elif average:
+            part = min(0.95, (now - fp["frame_started"]) / average)
+    file_frames = max(fp["frames"], fp["done"])
+
+    # Frames still to come: this file, plus queued files estimated with the
+    # average number of frames per file seen so far.
+    counts = _RUN.get("file_frames", []) + ([file_frames] if file_frames else [])
+    per_file = sum(counts) / len(counts) if counts else None
+    queued = len(_RUN.get("queue", []))
+    frames_done = _RUN.get("frames_done", 0) + fp["done"]
+    # Until the worker has said how many frames this file has, count the
+    # average of the files before it.
+    this_file = file_frames or per_file or 0
+    total_frames = (_RUN.get("frames_done", 0) + this_file
+                    + (queued * per_file if per_file else 0))
+    exact = queued == 0 and bool(file_frames)
+
+    remaining = None
+    if average is not None or fp["remaining"] is not None:
+        left_in_frame = 0.0
+        if fp["frame_started"] is not None:
+            if fp["remaining"] is not None:
+                left_in_frame = fp["remaining"]
+            elif average:
+                left_in_frame = max(0.0, average - (now - fp["frame_started"]))
+        frame_time = average or ((now - fp["frame_started"]) + left_in_frame
+                                 if fp["frame_started"] else 0.0)
+        frames_after = max(0, this_file - fp["done"]
+                           - (1 if fp["frame_started"] is not None else 0))
+        later = queued * (per_file or 1) * frame_time
+        overhead = _RUN.get("overhead", [])
+        later += queued * (sum(overhead) / len(overhead) if overhead else 0.0)
+        remaining = left_in_frame + frames_after * frame_time + later
+
+    total = _RUN.get("total", 0) or 1
+    file_index = total - queued
+    return {
+        "file_index": min(file_index, total), "files": total,
+        "file_name": os.path.basename(_RUN.get("path") or ""),
+        "file_frames": file_frames, "file_done": fp["done"],
+        "frame": fp["frame"], "frame_running": fp["frame_started"] is not None,
+        "frame_elapsed": (now - fp["frame_started"]) if fp["frame_started"] else 0.0,
+        "samples": fp["samples"], "part": part,
+        "frames_done": frames_done, "total_frames": total_frames, "exact": exact,
+        "factor": min(1.0, (frames_done + part) / total_frames) if total_frames else 0.0,
+        "elapsed": now - _RUN.get("started", now),
+        "remaining": remaining, "average": average,
+        "last": times[-1] if times else None,
+    }
 
 
 def _finish_current(cancelled=False):
@@ -188,6 +315,13 @@ def _finish_current(cancelled=False):
     if proc is None:
         return
     _RUN["log"].close()
+    _read_progress()
+    fp = _RUN.get("file") or _new_file_progress()
+    _RUN["frames_done"] = _RUN.get("frames_done", 0) + fp["done"]
+    if fp["done"]:
+        _RUN["file_frames"].append(max(fp["frames"], fp["done"]))
+        frames_time = sum(_RUN["frame_times"][-fp["done"]:])
+        _RUN["overhead"].append(max(0.0, time.time() - _RUN["file_started"] - frames_time))
     batch = get_batch()
     item = _item_by_path(batch, path) if batch else None
     result = None if cancelled else _read_result(_RUN["log_path"])
@@ -218,15 +352,15 @@ def _finish_current(cancelled=False):
     if item:
         item.status, item.message = status, message
     print("STBG_Render batch: %s -> %s %s" % (os.path.basename(path), status, message))
-    _RUN.update(proc=None, log=None, path=None)
+    _RUN.update(proc=None, log=None, path=None, file=None)
 
 
 def _end_batch(context=None, cancelled=False):
     _RUN["active"] = False
     total = _RUN.get("total", 0)
-    message = "Batch %s: %d file(s), %d render(s) saved, %d failed." % (
+    message = "Batch %s: %d file(s), %d render(s) saved, %d failed, in %s." % (
         "cancelled" if cancelled else "finished", total, _RUN.get("written", 0),
-        _RUN.get("failed", 0))
+        _RUN.get("failed", 0), clock(time.time() - _RUN.get("started", time.time())))
     try:
         ra.set_status(context or bpy.context, message, is_error=_RUN.get("failed", 0) > 0)
     except Exception:
@@ -243,9 +377,14 @@ def _tick():
         if proc is not None and proc.poll() is None:
             batch = get_batch()
             item = _item_by_path(batch, _RUN["path"]) if batch else None
+            _read_progress()
             if item:
-                line = _progress_line(_RUN["log_path"])
-                item.message = "%ds  %s" % (time.time() - _RUN["file_started"], line)
+                info = progress()
+                text = "Rendering for %s" % clock(time.time() - _RUN["file_started"])
+                if info and info["frame"] is not None:
+                    text += "  ·  frame %s (%d of %d)" % (
+                        info["frame"], info["file_done"] + 1, info["file_frames"] or 1)
+                item.message = text
             redraw('VIEW_3D')
             return 1.0
         _finish_current()
@@ -413,7 +552,9 @@ class STBG_OT_batch_start(Operator):
 
         _RUN.clear()
         _RUN.update(active=True, queue=list(paths), total=len(paths), count=0,
-                    written=0, failed=0, tmp=tmp, job=job_path, proc=None)
+                    written=0, failed=0, tmp=tmp, job=job_path, proc=None,
+                    started=time.time(), frames_done=0, frame_times=[],
+                    file_frames=[], overhead=[], file=None)
         if not _start_next():
             _end_batch(context)
             return ra.fail(self, context, "No file could be started.")
@@ -465,6 +606,12 @@ class STBG_PT_batch(SidebarPanel, Panel):
         state = "Rendering" if batch_running() else "Ready"
         layout.label(text="%s  ·  %d scene(s)" % (state, count),
                      icon='RENDER_ANIMATION' if batch_running() else 'DOT')
+        if batch_running():
+            # Progress at the top, so it is visible without scrolling.
+            draw_progress(layout, progress())
+            ui_action(layout, STBG_OT_batch_cancel.bl_idname, "Cancel Batch",
+                      icon='CANCEL')
+            return
         if bpy.data.is_dirty or bpy.data.filepath:
             ui_note(layout, "Tip: render from an empty file (File > New), so "
                             "Blender has its memory for the background renders.")
@@ -538,6 +685,52 @@ class STBG_PT_batch_frames(SidebarPanel, Panel):
             ui_note(box, "No output folder set.", icon='ERROR')
 
 
+def draw_progress(layout, info):
+    """Total progress, the file and frame rendering now, and the times."""
+    if info is None:
+        return
+    box = layout.box()
+    col = box.column(align=True)
+    approx = "" if info["exact"] else "≈ "
+    col.label(text="Total", icon='RENDER_ANIMATION')
+    col.progress(factor=info["factor"], type='BAR',
+                 text="%d%%  ·  %d of %s%d frames" % (
+                     round(info["factor"] * 100), info["frames_done"], approx,
+                     round(info["total_frames"])))
+
+    col = box.column(align=True)
+    col.label(text="File %d of %d:  %s" % (info["file_index"], info["files"],
+                                          info["file_name"]), icon='FILE_BLEND')
+    if info["frame"] is None:
+        col.label(text="Opening the file…", icon='TIME')
+    else:
+        text = "Frame %s  ·  %d of %d" % (info["frame"], info["file_done"] +
+                                         (1 if info["frame_running"] else 0),
+                                         info["file_frames"] or 1)
+        if info["samples"]:
+            text += "  ·  sample %d/%d" % info["samples"]
+        col.progress(factor=info["part"] if info["frame_running"] else 1.0,
+                     type='BAR', text=text)
+
+    grid = box.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+    grid.label(text="Elapsed")
+    grid.label(text=clock(info["elapsed"]))
+    grid.label(text="Remaining")
+    if info["remaining"] is None:
+        grid.label(text="after the first frame")
+    else:
+        grid.label(text=approx + clock(info["remaining"]))
+    if info["remaining"] is not None:
+        grid.label(text="Done at")
+        grid.label(text=approx + datetime.fromtimestamp(
+            time.time() + info["remaining"]).strftime("%H:%M"))
+    grid.label(text="This frame")
+    grid.label(text=clock(info["frame_elapsed"]) if info["frame_running"] else "–")
+    if info["average"] is not None:
+        grid.label(text="Per frame")
+        grid.label(text="%s  (last %s)" % (clock(info["average"]), clock(info["last"])))
+
+
 class STBG_PT_batch_run(SidebarPanel, Panel):
     bl_idname = "STBG_PT_batch_run"
     bl_label = "Render"
@@ -551,10 +744,6 @@ class STBG_PT_batch_run(SidebarPanel, Panel):
         if batch is None:
             return
         if batch_running():
-            total = _RUN.get("total", 0) or 1
-            done = total - len(_RUN.get("queue", [])) - (1 if _RUN.get("proc") else 0)
-            layout.progress(factor=done / total, type='BAR',
-                            text="File %d of %d" % (min(done + 1, total), total))
             ui_action(layout, STBG_OT_batch_cancel.bl_idname, "Cancel Batch",
                          icon='CANCEL', big=True)
         else:

@@ -24,7 +24,7 @@ A Blender add-on for product renders. It handles the whole job from an empty sce
 | **02 Images** | Writes every render into preset folders: `Original` (PNG) plus centre crops as JPGs. The crops are `Steinberg` 3550², `2500x2500 Reuter` 2500² (`_st` → `_m`) and `2665x3550 Hochkante`. |
 | **03 Frames** | Frame range or current frame, and what happens with files without a model. |
 | **04 Materials in files** | GMRep: replaces materials in many `.blend` files at once. Materials with the same name in several files are one row; each file gets a backup in `_gmrep_backup`, is changed in a background Blender and saved. |
-| **Render N Scenes** | Renders the list in background Blender processes. |
+| **Render N Scenes** | Renders the list in background Blender processes. While it runs the tab shows the progress (new in 1.7.3): total bar, current file and frame, samples, elapsed time, remaining time, finish time and time per frame. |
 
 **Settings**: Global Parameters (4550 × 4550 px, PNG 16 bit, 15 % compression, 300 ppi, ACES 2.0 / Look None and green camera safe areas, applied every time the scene is saved), the add-on preferences and Reset.
 

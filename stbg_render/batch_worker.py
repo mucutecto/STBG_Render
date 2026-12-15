@@ -6,7 +6,10 @@ Runs inside a background Blender started by the Batch tab:
     blender -b <file.blend> --python batch_worker.py -- <job.json>
 
 It is NOT imported by the add-on. It renders the opened file and prints one
-line "STBG_RESULT:{json}" that the add-on reads from the log.
+line "STBG_RESULT:{json}" that the add-on reads from the log. For the
+progress display it also prints "STBG_PLAN:{json}" (frames of this file)
+before rendering, "STBG_FRAME:{json}" when a frame starts and ends and
+"STBG_STATS:<text>" with Blender's render statistics (samples, remaining).
 
 * Files prepared with Render Automation (imported models) are rendered with
   Render Automation itself, so the output folder and the file names follow
@@ -18,15 +21,55 @@ line "STBG_RESULT:{json}" that the add-on reads from the log.
 import json
 import os
 import sys
+import time
 import traceback
 
 import bpy
 
 RESULT_TAG = "STBG_RESULT:"
+PLAN_TAG = "STBG_PLAN:"
+FRAME_TAG = "STBG_FRAME:"
+STATS_TAG = "STBG_STATS:"
 
 
 def emit(**result):
     print(RESULT_TAG + json.dumps(result), flush=True)
+
+
+def tell(tag, **data):
+    print(tag + json.dumps(data), flush=True)
+
+
+# Frame timing for the progress display of the add-on.
+_FRAME = {"started": 0.0, "index": 0}
+
+
+def _on_render_pre(scene, *_args):
+    _FRAME["started"] = time.time()
+    _FRAME["index"] += 1
+    tell(FRAME_TAG, event="start", frame=scene.frame_current, index=_FRAME["index"])
+
+
+def _on_render_post(scene, *_args):
+    tell(FRAME_TAG, event="done", frame=scene.frame_current, index=_FRAME["index"],
+         seconds=round(time.time() - _FRAME["started"], 2))
+
+
+def _on_render_stats(stats, *_args):
+    """Blender's render statistics ('Remaining: 00:40.73 | ... | Sample 2049/4096'),
+    at most twice a second."""
+    now = time.time()
+    if now - _FRAME.get("stats", 0.0) >= 0.5 and isinstance(stats, str):
+        _FRAME["stats"] = now
+        print(STATS_TAG + stats.replace("\n", " "), flush=True)
+
+
+def watch_frames(scene, mode):
+    """Tell the add-on how many frames follow and time each of them."""
+    tell(PLAN_TAG, frames=len(frames_of(scene, mode)), engine=scene.render.engine)
+    bpy.app.handlers.render_pre.append(_on_render_pre)
+    bpy.app.handlers.render_post.append(_on_render_post)
+    bpy.app.handlers.render_stats.append(_on_render_stats)
 
 
 def job_args():
@@ -146,6 +189,8 @@ def main():
     scene = bpy.context.scene
     mode = job["frames"]
 
+    if ra.scene_has_models(scene) or job["fallback"] != 'SKIP':
+        watch_frames(scene, mode)
     if ra.scene_has_models(scene):
         written, errors = render_with_ra(ra, scene, mode)
         kind = 'RA'
