@@ -1148,6 +1148,21 @@ def find_scene_empty(scene, t_name):
     return None, f"Several empties in the scene match '{t_name}': {names}."
 
 
+# Functions(context, model_name, root) -> note or None, run after a model was
+# imported (STBG_Render's Camera Fit adds one).
+AFTER_IMPORT_HOOKS = []
+# Functions(camera_object, context), run when a camera's model is chosen.
+CAMERA_MODEL_HOOKS = []
+
+
+def _on_render_model(cam_obj, context):
+    for hook in CAMERA_MODEL_HOOKS:
+        try:
+            hook(cam_obj, context)
+        except Exception as exc:  # noqa: BLE001 - an update callback must not raise
+            set_status(context, f"{getattr(hook, '__name__', 'hook')}: {exc}", True)
+
+
 class RA_OT_import_model(Operator):
     """Import the '_B' hierarchy of the selected model and place it at its paired '_T' empty (no parenting, no render)"""
     bl_idname = "render_automation.import_model"
@@ -1295,6 +1310,14 @@ class RA_OT_import_model(Operator):
         if prefs.reuse_materials:
             message += (f" Materials: {len(reused)} reused from the scene, "
                         f"{len(new_materials)} imported.")
+        # Other tools (Camera Fit) react to the new model.
+        for hook in AFTER_IMPORT_HOOKS:
+            try:
+                note = hook(context, model_name, root)
+            except Exception as exc:  # noqa: BLE001 - the import itself succeeded
+                note = f"{getattr(hook, '__name__', 'hook')}: {exc}"
+            if note:
+                message += " " + note
         self.report({'INFO'}, message)
         set_status(context, message)
         return {'FINISHED'}
@@ -2250,6 +2273,7 @@ def register():
         name="Render Model",
         description="Imported model rendered by this camera. Its name is used in the "
                     "output file name and its finish material gives the finish suffix",
+        update=_on_render_model,
     )
     bpy.types.Object.ra_render_name = StringProperty(
         name="Set Name",

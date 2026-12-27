@@ -1,9 +1,9 @@
 """Build the two installable zips of STBG_Render into dist/.
 
-  stbg_render-<version>-legacy.zip     Preferences > Add-ons > Install from Disk
-                                       (legacy add-on: top folder stbg_render/,
+  stbg-<version>-legacy.zip            Preferences > Add-ons > Install from Disk
+                                       (legacy add-on: top folder stbg/,
                                        bl_info, no manifest)
-  stbg_render-<version>-extension.zip  Drag & drop onto Blender 4.2+
+  stbg-<version>-extension.zip         Drag & drop onto Blender 4.2+
                                        (Extension: blender_manifest.toml at the
                                        zip root)
 
@@ -44,8 +44,8 @@ def main():
     manifest = (PKG / MANIFEST).read_text(encoding="utf-8")
     version = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M).group(1)
     DIST.mkdir(exist_ok=True)
-    write_zip(DIST / ("stbg_render-%s-legacy.zip" % version), "stbg_render/", False)
-    write_zip(DIST / ("stbg_render-%s-extension.zip" % version), "", True)
+    write_zip(DIST / ("stbg-%s-legacy.zip" % version), "stbg/", False)
+    write_zip(DIST / ("stbg-%s-extension.zip" % version), "", True)
 
 
 if __name__ == "__main__":

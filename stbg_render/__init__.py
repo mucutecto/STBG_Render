@@ -5,8 +5,11 @@ order of the work (1.7):
   * Prepare  - one scene file, top to bottom:
                01 Scene, 02 Import (render_automation/), 03 Materials (GMRep in
                this file), 04 Finish (Pass Index animation, UV rotation,
-               material_tools), 05 Cameras, 06 Hose (parabola_tube_generator/),
+               material_tools), 05 Cameras (+ Camera Fit, camera_fit), 06 Hose (parabola_tube_generator/),
                07 Output, 08 Save, then Save & close (empty file).
+  * Create   - scene files from a base scene, in background Blenders: one
+               model per scene (a folder), or groups of models with a choice
+               per camera (scene_creator, scene_worker).
   * Batch    - in the empty file: 01 Scenes, 02 Images (export_presets),
                03 Frames, 04 Materials in files (gmrep), Render
                (batch_render, batch_worker).
@@ -23,9 +26,9 @@ Blender 4.2+ Extensions (see build.py).
 """
 
 bl_info = {
-    "name": "STBG_Render",
+    "name": "STBG",
     "author": "STBG",
-    "version": (1, 7, 3),
+    "version": (1, 9, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar (N) > STBG_Render",
     "description": "Product scenes in work order: Prepare (scene, import, materials, "
@@ -41,7 +44,7 @@ if "bpy" in locals():
     import importlib
     for _name in ("common", "render_automation", "batch_render", "material_tools",
                   "global_params", "export_presets", "parabola_tube_generator", "gmrep",
-                  "master_switch", "reset", "workflow"):
+                  "master_switch", "reset", "workflow", "camera_fit", "scene_creator"):
         if _name in globals():
             importlib.reload(globals()[_name])
 
@@ -51,21 +54,25 @@ from bpy.types import Panel  # noqa: E402
 
 from . import common, parabola_tube_generator, render_automation  # noqa: E402
 from . import batch_render, export_presets, global_params, material_tools  # noqa: E402
-from . import gmrep, master_switch, reset, workflow  # noqa: E402
+from . import camera_fit, gmrep, master_switch, reset, scene_creator, workflow  # noqa: E402
 from .common import CATEGORY, draw_wrapped, redraw  # noqa: E402
 from .parabola_tube_generator import ui as ptg_ui  # noqa: E402
 
 TABS = (
     ('PREPARE', "Prepare", "Prepare one scene file: scene, import, materials, finish, "
      "cameras, hose, output, save", 'SCENE_DATA', 0),
+    ('CREATE', "Create", "Create scene files from a base scene in the background: one "
+     "model per scene, or groups of models", 'DUPLICATE', 1),
     ('BATCH', "Batch", "In an empty file: render every prepared scene, export the "
      "images, replace materials in many files", 'RENDER_ANIMATION', 2),
     ('SETTINGS', "Settings", "Global Parameters, preferences and Reset", 'PREFERENCES', 4),
 )
 
 # Add-ons that must not run at the same time (same operators, panels and
-# scene properties): the stand-alone versions and the earlier combined one.
-CONFLICTING = ("render_automation", "parabola_tube_generator", "render_tube_suite")
+# scene properties): the stand-alone versions, the earlier combined one and
+# the original STBG_Render (id "stbg_render"; this one installs as "stbg").
+CONFLICTING = ("render_automation", "parabola_tube_generator", "render_tube_suite",
+               "stbg_render")
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +144,10 @@ def _adopt_panels(classes, tab_id):
 # leaves the rest working and shows why in its tab.
 TOOLS = (
     ('PREPARE', render_automation, render_automation.classes),
+    ('PREPARE', camera_fit, camera_fit.classes),
     ('SETTINGS', workflow, workflow.classes),
     ('PREPARE', material_tools, material_tools.classes),
+    ('CREATE', scene_creator, scene_creator.classes),
     ('BATCH', batch_render, batch_render.classes),
     ('BATCH', gmrep, gmrep.classes),
     ('PREPARE', parabola_tube_generator, ptg_ui.classes),
@@ -147,8 +156,9 @@ TOOLS = (
 )
 
 # Tools whose settings are a group in the add-on preferences
-# (prefs.batch, prefs.global_params, prefs.export).
-SETTINGS_MODULES = (batch_render, global_params, export_presets)
+# (prefs.batch, prefs.global_params, prefs.export, prefs.camera_fit).
+SETTINGS_MODULES = (batch_render, global_params, export_presets, camera_fit,
+                    scene_creator)
 
 # The work order: panel -> (parent, label, order, closed). The panels of the
 # tools become the numbered steps of Prepare and Batch (workflow.py).
@@ -248,12 +258,46 @@ def _register_settings(module):
     _registered.append(unregister)
 
 
+def _disable_conflicts():
+    """Turn off the add-ons this one replaces (they would register the same
+    operators and properties). Returns the names that were turned off."""
+    import addon_utils
+    turned_off = []
+    for key in _conflicts():
+        try:
+            addon_utils.disable(key, default_set=True)
+            turned_off.append(key.rpartition(".")[2])
+        except Exception as exc:  # noqa: BLE001 - reported below if still on
+            print("STBG: could not disable %s: %s" % (key, exc))
+    if turned_off:
+        try:
+            bpy.context.preferences.is_dirty = True   # auto-save stores it
+        except Exception:  # noqa: BLE001
+            pass
+    return turned_off
+
+
+def _report_disabled(names):
+    def show():
+        try:
+            render_automation.set_status(
+                bpy.context, "STBG: turned off the add-on(s) it replaces: %s."
+                % ", ".join(names))
+        except Exception:  # noqa: BLE001 - only a message
+            pass
+        return None
+    return show
+
+
 def register():
+    turned_off = _disable_conflicts()
     found = _conflicts()
     if found:
         raise RuntimeError(
-            "STBG_Render: disable the add-on(s) %s first (Preferences > Add-ons), "
+            "STBG: disable the add-on(s) %s first (Preferences > Add-ons), "
             "then enable this one." % ", ".join(found))
+    if turned_off:
+        print("STBG: turned off the add-on(s) it replaces: %s" % ", ".join(turned_off))
 
     bpy.types.WindowManager.stbg_active_tab = EnumProperty(
         name="Tab", description="Tool shown in the sidebar", items=TABS, default='PREPARE',
@@ -269,6 +313,8 @@ def register():
         _register_tool(tab_id, module)
     master_switch.register()
     _registered.append(master_switch.unregister)
+    if turned_off:
+        bpy.app.timers.register(_report_disabled(turned_off), first_interval=0.5)
 
 
 def unregister():

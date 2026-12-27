@@ -11,7 +11,7 @@ from bpy.props import StringProperty
 from bpy.types import Operator
 
 # Key under which Blender stores the add-on preferences: the package name
-# ("stbg_render" or "bl_ext.<repo>.stbg_render").
+# ("stbg" or "bl_ext.<repo>.stbg").
 ADDON_ID = __package__
 
 CATEGORY = "STBG_Render"
